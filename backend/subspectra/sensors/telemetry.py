@@ -57,7 +57,7 @@ class TelemetryManager:
         
         # IMU orientation
         orientation = self.imu.get_orientation()
-        pkt["pi"]["orientation"] = orientation if orientation eles {}
+        pkt["pi"]["orientation"] = orientation if orientation else {}
 
         return pkt
 
