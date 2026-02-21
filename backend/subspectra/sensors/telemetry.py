@@ -4,6 +4,8 @@ import time
 import subprocess
 import platform
 
+from subspectra.sensors.imu_bno055 import BNO055IMU
+
 class TelemetryManager:
     """
     Collects data from ArduinoSerial and other sensor sources.
@@ -15,6 +17,8 @@ class TelemetryManager:
         # Additional Pi-based sensor data can be added here
         self.pi_sensor_data = {}
         self.lock = threading.Lock()
+        
+        self.imu = BNO055IMU()
 
     # ---- Pi sensor update API ---- #
     def update_pi_sensors(self, data_dict):
@@ -50,6 +54,10 @@ class TelemetryManager:
 
         # Pi CPU
         pkt["pi"]["cpu_temp"] = self.get_cpu_temp()
+        
+        # IMU orientation
+        orientation = self.imu.get_orientation()
+        pkt["pi"]["orientation"] = orientation if orientation eles {}
 
         return pkt
 
