@@ -1,0 +1,339 @@
+import sys
+import json
+import socket
+import threading
+import numpy as np
+import pyqtgraph.opengl as gl
+from PySide6.QtWidgets import QVBoxLayout
+
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget
+)
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QPainter, QColor, QFont
+
+
+PI_IP = "127.0.0.1"
+PI_PORT = 5055
+
+
+# ---------------- Network Client ---------------- #
+
+class PiClient:
+    def __init__(self):
+        self.sock = None
+        self.connected = False
+        self.lock = threading.Lock()
+        self.latest_data = {}
+
+    def connect(self):
+        try:
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.sock.connect((PI_IP, PI_PORT))
+            self.connected = True
+            threading.Thread(target=self.receive_loop, daemon=True).start()
+        except:
+            self.connected = False
+
+    def receive_loop(self):
+        while self.connected:
+            try:
+                data = self.sock.recv(4096)
+                if not data:
+                    self.connected = False
+                    break
+
+                for line in data.decode().splitlines():
+                    if not line.strip():
+                        continue
+                    pkt = json.loads(line)
+                    with self.lock:
+                        self.latest_data = pkt
+            except:
+                self.connected = False
+                break
+
+    def get_latest(self):
+        with self.lock:
+            return dict(self.latest_data)
+
+class OrientationWidget(gl.GLViewWidget):
+    def __init__(self, stl_path):
+        super().__init__()
+
+        self.setBackgroundColor((20, 20, 20))
+        self.opts['distance'] = 5
+
+        from stl import mesh
+
+        # Load STL
+        stl_mesh = mesh.Mesh.from_file(stl_path)
+        vertices = stl_mesh.vectors.reshape(-1, 3)
+
+        # ---- Compute center ----
+        min_vals = vertices.min(axis=0)
+        max_vals = vertices.max(axis=0)
+        center = (min_vals + max_vals) / 2.0
+
+        # PERMANENTLY recenter vertices
+        vertices = vertices - center
+
+        faces = np.arange(len(vertices)).reshape(-1, 3)
+        mesh_data = gl.MeshData(vertexes=vertices, faces=faces)
+
+        self.mesh_item = gl.GLMeshItem(
+            meshdata=mesh_data,
+            smooth=False,
+            color=(0.0, 1.0, 0.0, 0.7),
+            shader='shaded',
+            drawEdges=True
+        )
+
+        self.addItem(self.mesh_item)
+
+        # ---- Compute proper scale ----
+        size = max_vals - min_vals
+        max_dim = max(size)
+
+        self.base_scale = 4.0 / max_dim
+        self.mesh_item.scale(
+            self.base_scale,
+            self.base_scale,
+            self.base_scale
+        )
+
+        # Rotation state
+        self.roll = 0
+        self.pitch = 0
+        self.yaw = 0
+
+        self.timer = QTimer()
+        self.timer.timeout.connect(self.update_rotation)
+        self.timer.start(30)
+
+    def update_rotation(self):
+        self.roll += 1
+        self.pitch += 0.5
+        self.yaw += 0.2
+
+        self.mesh_item.resetTransform()
+
+        # Scale first
+        self.mesh_item.scale(
+            self.base_scale,
+            self.base_scale,
+            self.base_scale
+        )
+
+        # Rotate only (no translation needed anymore)
+        self.mesh_item.rotate(self.roll, 1, 0, 0)
+        self.mesh_item.rotate(self.pitch, 0, 1, 0)
+        self.mesh_item.rotate(self.yaw, 0, 0, 1)
+
+# ---------------- Main Display Widget ---------------- #
+
+class DisplayWidget(QWidget):
+    def __init__(self, client):
+        super().__init__()
+        self.client = client
+        self.setMinimumSize(1280, 720)
+
+        self.timer = QTimer()
+        self.timer.timeout.connect(self.update)
+        self.timer.start(1000 // 30)
+        
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+
+        if hasattr(self.parent(), "orientation"):
+            height = self.height()
+            self.parent().orientation.setGeometry(20, height - 270, 250, 250)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+
+        width = self.width()
+        height = self.height()
+
+        # ---- Camera Background (Black for now) ----
+        painter.fillRect(0, 0, width, height, QColor(0, 0, 0))
+
+        data = self.client.get_latest()
+        arduino = data.get("arduino", {})
+        timestamp = data.get("timestamp", 0)
+
+        # ---- Sensor Column (Top Left) ----
+        painter.setPen(QColor(0, 255, 0))
+        painter.setFont(QFont("Courier", 16))
+
+        y = 40
+        painter.drawText(20, y, "SubSpectra Sensors")
+        y += 30
+
+        painter.drawText(20, y, f"Ultrasonic: {arduino.get('ultrasonic_cm', '--')} cm")
+        y += 25
+
+        painter.drawText(20, y, f"pH Raw: {arduino.get('ph_raw', '--')}")
+        y += 25
+
+        # ---- CPU Temp Placeholder ----
+        cpu_temp = data.get("pi", {}).get("cpu_temp", "--")
+        painter.drawText(20, y, f"CPU Temp: {cpu_temp} °C")
+        y += 25
+
+        # ---- Connection Status ----
+        painter.drawText(20, y, f"Pi Connected: {self.client.connected}")
+        y += 25
+
+        # ---- Motor Visualization (Bottom Right) ----
+
+        large = arduino.get("large", [0,0,0,0])
+        small = arduino.get("small", [0,0,0,0])
+
+        motor_area_width = 260
+        motor_area_height = 380
+
+        area_x = width - motor_area_width - 40
+        area_y = height - motor_area_height - 40
+
+        painter.setPen(QColor(0,255,0))
+        painter.drawRect(area_x, area_y, motor_area_width, motor_area_height)
+        painter.drawText(area_x + 10, area_y - 10, "Motors")
+
+        # ---- Small motors (outer 4 corners) ----
+        small_bar_w = 18
+        small_bar_h = 80
+
+        small_positions = [
+            (area_x + 10, area_y + 10),                                  # FL
+            (area_x + motor_area_width - 30, area_y + 10),               # FR
+            (area_x + 10, area_y + motor_area_height - 90),              # RL
+            (area_x + motor_area_width - 30, area_y + motor_area_height - 90) # RR
+        ]
+
+        for i, (mx, my) in enumerate(small_positions):
+            val = small[i]
+
+            center_y = my + small_bar_h // 2
+            painter.drawRect(mx, my, small_bar_w, small_bar_h)
+
+            max_fill = small_bar_h // 2
+            fill = int(val * max_fill)
+
+            if fill >= 0:
+                painter.fillRect(
+                    mx,
+                    center_y - fill,
+                    small_bar_w,
+                    fill,
+                    QColor(0,255,0)
+                )
+            else:
+                painter.fillRect(
+                    mx,
+                    center_y,
+                    small_bar_w,
+                    -fill,
+                    QColor(255,0,0)
+                )
+
+        # ---- Large motors (inner rectangle) ----
+        large_bar_w = 24
+        large_bar_h = 130
+
+        inner_left_x  = area_x + 60
+        inner_right_x = area_x + motor_area_width - 90
+        front_y = area_y + 50
+        rear_y  = area_y + motor_area_height - 180
+
+        large_positions = [
+            (inner_left_x,  front_y),   # Front Left
+            (inner_right_x, front_y),   # Front Right
+            (inner_left_x,  rear_y),    # Rear Left
+            (inner_right_x, rear_y)     # Rear Right
+        ]
+
+        for i, (mx, my) in enumerate(large_positions):
+            val = large[i]
+
+            painter.save()
+            
+            cx = mx + large_bar_w/2
+            cy = my + large_bar_h/2
+            
+            painter.translate(cx, cy)
+
+            # Angle front motors inward 30°
+            if i == 0:  # Front Left
+                painter.rotate(30)
+            elif i == 1:
+                painter.rotate(-30)
+                
+            elif i == 2:
+                painter.rotate(-30)
+            elif i == 3:
+                painter.rotate(30)
+                
+            painter.translate(-cx, -cy)
+            
+            center_y = my + large_bar_h // 2
+            painter.drawRect(mx, my, large_bar_w, large_bar_h)
+            
+            max_fill = large_bar_h // 2
+            fill = int(val * max_fill)
+            
+            if fill >= 0:
+                painter.fillRect(
+                    mx,
+                    center_y,
+                    large_bar_w,
+                    -fill,
+                    QColor(255,0,0)
+                )
+            else:
+                painter.fillRect(
+                    mx,
+                    center_y,
+                    large_bar_w,
+                    -fill,
+                    QColor(255,0,0)
+                    )
+            
+            painter.restore()
+
+# ---------------- Main Window ---------------- #
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+
+        self.setWindowTitle("SubSpectra Topside")
+        self.showFullScreen()
+
+        self.client = PiClient()
+
+        self.display = DisplayWidget(self.client)
+        self.setCentralWidget(self.display)
+
+        self.orientation = OrientationWidget("SubSpectra_v3.stl")
+        self.orientation.setParent(self.display)
+        self.orientation.setGeometry(20, self.height() - 270, 250, 250)
+        self.orientation.show()
+
+        # Auto reconnect
+        self.connect_timer = QTimer()
+        self.connect_timer.timeout.connect(self.try_connect)
+        self.connect_timer.start(2000)
+
+    def try_connect(self):
+        if not self.client.connected:
+            self.client.connect()
+
+
+# ---------------- Entry ---------------- #
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    window = MainWindow()
+    window.show()
+    sys.exit(app.exec())
