@@ -75,7 +75,7 @@ class OrientationWidget(gl.GLViewWidget):
         max_vals = vertices.max(axis=0)
         center = (min_vals + max_vals) / 2.0
 
-        # PERMANENTLY recenter vertices
+        # Permanently recenter vertices
         vertices = vertices - center
 
         faces = np.arange(len(vertices)).reshape(-1, 3)
@@ -91,41 +91,40 @@ class OrientationWidget(gl.GLViewWidget):
 
         self.addItem(self.mesh_item)
 
-        # ---- Compute proper scale ----
+        # ---- Compute scale ----
         size = max_vals - min_vals
         max_dim = max(size)
-
         self.base_scale = 4.0 / max_dim
+
+        # Initial transform
         self.mesh_item.scale(
             self.base_scale,
             self.base_scale,
             self.base_scale
         )
 
-        # Rotation state
+        # Orientation state
         self.roll = 0
         self.pitch = 0
         self.yaw = 0
 
-        self.timer = QTimer()
-        self.timer.timeout.connect(self.update_rotation)
-        self.timer.start(30)
+    def set_orientation(self, roll, pitch, yaw):
+        self.roll = roll or 0
+        self.pitch = pitch or 0
+        self.yaw = yaw or 0
+        self.update_model()
 
-    def update_rotation(self):
-        self.roll += 1
-        self.pitch += 0.5
-        self.yaw += 0.2
-
+    def update_model(self):
         self.mesh_item.resetTransform()
 
-        # Scale first
+        # Apply scale first
         self.mesh_item.scale(
             self.base_scale,
             self.base_scale,
             self.base_scale
         )
 
-        # Rotate only (no translation needed anymore)
+        # Then apply rotations
         self.mesh_item.rotate(self.roll, 1, 0, 0)
         self.mesh_item.rotate(self.pitch, 0, 1, 0)
         self.mesh_item.rotate(self.yaw, 0, 0, 1)
@@ -154,7 +153,18 @@ class DisplayWidget(QWidget):
 
         width = self.width()
         height = self.height()
+        
+        data = self.client.get_latest()
+        
+        pi_data = data.get("pi", {})
+        orientation = pi_data.get("orientation", {})
 
+        roll = orientation.get("roll", 0)
+        pitch = orientation.get("pitch", 0)
+        yaw = orientation.get("yaw", 0)
+        
+        self.parent().orientation.set_orientation(roll, pitch, yaw)
+        
         # ---- Camera Background (Black for now) ----
         painter.fillRect(0, 0, width, height, QColor(0, 0, 0))
 
