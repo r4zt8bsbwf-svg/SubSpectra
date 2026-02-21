@@ -60,7 +60,7 @@ class TelemetryManager:
         pkt["pi"]["orientation"] = orientation if orientation else {}
         
         print(pkt["pi"].get("orientation"))
-
+        
         return pkt
 
     # ---- Output helpers ---- #
