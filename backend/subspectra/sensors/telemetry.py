@@ -74,18 +74,21 @@ class TelemetryManager:
         # IMU orientation
         if self.imu:
             orientation = self.imu.get_orientation()
-            pkt["pi"]["orientation"] = orientation if orientation else {}
+            #pkt["pi"]["orientation"] = orientation if orientation else {}
         else:
-            import math
+            orientation = None
+            # sim values below
+            #import math
             
-            self.sim_t += 0.1
+            #self.sim_t += 0.1
             
-            pkt["pi"]["orientation"] = {
-                "roll": 10 * math.sin(self.sim_t),
-                "pitch": 10 * math.cos(self.sim_t),
-                "yaw": 5 * math.sin(self.sim_t /2)
-            }
+            #pkt["pi"]["orientation"] = {
+                #"roll": 10 * math.sin(self.sim_t),
+                #"pitch": 10 * math.cos(self.sim_t),
+                #"yaw": 5 * math.sin(self.sim_t /2)
+            #}
         
+        pkt["pi"]["orientation"] = orientation or self.pi_sensor_data.get("orientation", {})
         return pkt
 
     # ---- Output helpers ---- #

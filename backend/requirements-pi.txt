@@ -1,2 +1,3 @@
 adafruit-blinka
 adafruit-circuitpython-bno055
+evdev

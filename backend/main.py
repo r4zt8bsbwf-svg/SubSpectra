@@ -6,6 +6,8 @@ import platform
 
 from subspectra.control.arduino import ArduinoSerial
 from subspectra.sensors.telemetry import TelemetryManager
+from subspectra.control.control_system import ControlSystem
+from subspectra.control.ps5_controller import PS5Controller
 
 RUNNING_ON_PI = platform.system() == "Linux"
 
@@ -125,41 +127,6 @@ class NetworkHandler:
                 pass
 
 
-import math
-def arduino_command_loop(arduino_serial):
-
-    if not arduino_serial:
-        return
-
-    """
-    Regularly flush buffered command to Arduino at fixed rate.
-    """
-    interval = 1.0 / COMMAND_LOOP_HZ
-    t = 0.0
-    while True:
-	# ---- Simulated motor commands ----
-        large = [
-            0.5 * math.sin(t),
-            0.5 * math.cos(t),
-            0.3 * math.sin(t / 2),
-            0.0
-        ]
-
-        small = [
-            0.4 * math.cos(t),
-            0.0,
-            -0.4 * math.sin(t),
-            0.0
-        ]
-
-        arduino_serial.send_command({
-            "large": large,
-            "small": small
-        })
-
-        arduino_serial.flush_command()
-
-        t += 0.1
 
 
 def telemetry_send_loop(network_handler, telemetry_manager):
@@ -171,6 +138,90 @@ def telemetry_send_loop(network_handler, telemetry_manager):
         pkt = telemetry_manager.build_telemetry_packet()
         pkt_json = telemetry_manager.to_json(pkt)
         network_handler.send_telemetry(pkt_json)
+        time.sleep(interval)
+        
+def control_loop(arduino_serial, telemetry_manager, control_system, controller):
+    interval = 0.02  # 50 Hz control rate
+    
+    sim_roll = 15.0   # start tilted 15 degrees
+    sim_pitch = -10.0
+    sim_depth = 0.0
+
+    while True:
+        imu_data = {
+            "roll": sim_roll,
+            "pitch": sim_pitch
+        }
+        depth = sim_depth
+
+        pilot_input = controller.get_axes()
+        button_events = controller.get_button_presses()
+        hat_events = controller.get_hat_presses()
+        
+        # Circle - Angle Hold
+        if button_events["circle"]:
+            control_system.angle_hold_enabled = not control_system.angle_hold_enabled
+            print("Angle hold:", control_system.angle_hold_enabled)
+            
+        # X - Vertical Stablize
+        if button_events["cross"]:
+            control_system.stabilize_enabled = not control_system.stabilize_enabled
+            print("Stabilize:", control_system.stabilize_enabled)
+        
+        # Triangle - IMU Reset
+        if button_events["triangle"]:
+            control_system.target_roll = 0.0
+            control_system.target_pitch = 0.0
+            control_system.roll_pid.reset()
+            control_system.pitch_pid.reset()
+            print("IMU targets reset")
+            
+        # If Angle Hold - Angle Adjust
+        if control_system.angle_hold_enabled:
+            if hat_events["up"]:
+                control_system.target_pitch += 2.0
+                print("Pitch target:", control_system.target_pitch)
+
+            if hat_events["down"]:
+                control_system.target_pitch -= 2.0
+                print("Pitch target:", control_system.target_pitch)
+
+        motors = control_system.update(imu_data, depth, pilot_input)
+        
+        telemetry_manager.update_pi_sensors({
+            "motors": motors
+        })
+        
+        small = motors["small"]
+
+        # crude physics model:
+        # front motors affect pitch
+        # left/right motors affect roll
+
+        pitch_effect = (small[0] + small[1] - small[2] - small[3]) * 2.0
+        roll_effect  = (small[1] + small[3] - small[0] - small[2]) * 2.0
+        depth_effect = sum(small) * 0.5
+
+        sim_pitch += pitch_effect * 0.02
+        sim_roll  += roll_effect * 0.02
+        sim_depth += depth_effect * 0.02
+
+        # natural damping
+        sim_pitch *= 0.98
+        sim_roll  *= 0.98
+        
+        telemetry_manager.update_pi_sensors({
+            "orientation": {
+                "roll": sim_roll,
+                "pitch": sim_pitch,
+                "yaw": 0.0
+            }
+        })
+
+        if arduino_serial:
+            arduino_serial.send_command(motors)
+            arduino_serial.flush_command()
+
         time.sleep(interval)
 
 
@@ -189,27 +240,36 @@ def main():
 
     # Telemetry manager
     telemetry_manager = TelemetryManager(arduino_serial)
+    
+    # Control manager
+    control_system = ControlSystem()
+    
+    # Playstation Controller
+    controller = PS5Controller()
 
     # Network
     network_handler = NetworkHandler(arduino_serial, telemetry_manager)
     network_handler.start()
-
-    # Start command flush loop
-    t_cmd = threading.Thread(
-        target=arduino_command_loop, args=(arduino_serial,), daemon=True
-    )
-    t_cmd.start()
 
     # Start telemetry send loop
     t_tel = threading.Thread(
         target=telemetry_send_loop, args=(network_handler, telemetry_manager), daemon=True
     )
     t_tel.start()
+    
+    # Start control loop
+    t_control = threading.Thread(
+        target=control_loop,
+        args=(arduino_serial, telemetry_manager, control_system, controller),
+        daemon=True
+    )
+    t_control.start()
 
     print("[Main] System running. Ctrl+C to exit.")
     try:
         while True:
-            time.sleep(1)
+            controller.poll()
+            time.sleep(0.01)
     except KeyboardInterrupt:
         print("[Main] Shutting down.")
         if arduino_serial:

@@ -259,8 +259,11 @@ class DisplayWidget(QWidget):
 
         # ---- Motor Visualization (Bottom Right) ----
 
-        large = arduino.get("large", [0,0,0,0])
-        small = arduino.get("small", [0,0,0,0])
+        pi_data = data.get("pi", {})
+        motors = pi_data.get("motors", {})
+
+        large = motors.get("large", [0,0,0,0])
+        small = motors.get("small", [0,0,0,0])
 
         motor_area_width = 260
         motor_area_height = 380

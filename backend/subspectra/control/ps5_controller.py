@@ -1,0 +1,76 @@
+import pygame
+
+class PS5Controller:
+    def __init__(self):
+        pygame.init()
+        pygame.joystick.init()
+
+        self.axes = {
+            "forward": 0.0,
+            "yaw": 0.0,
+            "vertical": 0.0,
+            "strafe": 0.0
+        }
+        
+        self.buttons = {
+            "cross": False,
+            "circle": False,
+            "triangle": False,
+            "square": False
+        }
+
+        self.last_buttons = self.buttons.copy()
+        
+        self.hat = (0, 0) # D-pad
+        self.last_hat = (0, 0)
+
+        if pygame.joystick.get_count() > 0:
+            self.joystick = pygame.joystick.Joystick(0)
+            self.joystick.init()
+            print(f"[Controller] Connected: {self.joystick.get_name()}")
+        else:
+            self.joystick = None
+            print("[Controller] No controller detected")
+
+    def poll(self):
+        # MUST be called from main thread on macOS
+        pygame.event.pump()
+
+        if not self.joystick:
+            return
+
+        self.axes["strafe"]   = self._deadzone(self.joystick.get_axis(0))
+        self.axes["vertical"] = -self._deadzone(self.joystick.get_axis(1))
+        self.axes["yaw"]      = self._deadzone(self.joystick.get_axis(2))
+        self.axes["forward"]  = -self._deadzone(self.joystick.get_axis(3))
+        # Buttons
+        self.buttons["cross"] = self.joystick.get_button(0)
+        self.buttons["circle"] = self.joystick.get_button(1)
+        self.buttons["square"] = self.joystick.get_button(2)
+        self.buttons["triangle"] = self.joystick.get_button(3)
+        # D-pad
+        if self.joystick.get_numhats() > 0:
+            self.hat = self.joystick.get_hat (0)
+
+    def get_axes(self):
+        return self.axes.copy()
+
+    def _deadzone(self, value, threshold=0.05):
+        return 0.0 if abs(value) < threshold else value
+        
+    def get_button_presses(self):
+        presses = {}
+        for k in self.buttons:
+            presses[k] = self.buttons[k] and not self.last_buttons[k]
+        self.last_buttons = self.buttons.copy()
+        return presses
+
+    def get_hat_presses(self):
+        presses = {
+            "up":    self.hat[1] == 1 and self.last_hat[1] != 1,
+            "down":  self.hat[1] == -1 and self.last_hat[1] != -1,
+            "left":  self.hat[0] == -1 and self.last_hat[0] != -1,
+            "right": self.hat[0] == 1 and self.last_hat[0] != 1,
+        }
+        self.last_hat = self.hat
+        return presses
