@@ -2,9 +2,12 @@ import threading
 import time
 import socket
 import json
+import platform
 
 from subspectra.control.arduino import ArduinoSerial
 from subspectra.sensors.telemetry import TelemetryManager
+
+RUNNING_ON_PI = platform.system() == "Linux"
 
 # ------------------ Configuration ------------------ #
 TELEMETRY_HZ = 15.0
@@ -41,26 +44,36 @@ class NetworkHandler:
 
     def _server_loop(self):
         """Accept connections."""
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            s.bind((HOST, PORT))
-            s.listen(1)
-            print(f"[Network] Listening on {HOST}:{PORT}")
-            while True:
-                conn, addr = s.accept()
-                print(f"[Network] Connected by {addr}")
+        self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+
+        self.server_socket.bind((HOST, PORT))
+        self.server_socket.listen(1)
+
+        print(f"[Network] Listening on {HOST}:{PORT}")
+
+        while True:
+            try:
+                conn, addr = self.server_socket.accept()
+            except OSError:
+                # Socket was closed
+                break
+
+            print(f"[Network] Connected by {addr}")
+
+            with self.lock:
+                self.client_conn = conn
+                self.client_addr = addr
+
+            try:
+                self._client_loop(conn)
+            except Exception as e:
+                print(f"[Network] Client error: {e}")
+            finally:
+                print(f"[Network] Disconnected {addr}")
                 with self.lock:
-                    self.client_conn = conn
-                    self.client_addr = addr
-                try:
-                    self._client_loop(conn)
-                except Exception as e:
-                    print(f"[Network] Client error: {e}")
-                finally:
-                    print(f"[Network] Disconnected {addr}")
-                    with self.lock:
-                        self.client_conn = None
-                        self.client_addr = None
+                    self.client_conn = None
+                    self.client_addr = None
 
     def _client_loop(self, conn):
         """Receive commands and optionally send telemetry."""
@@ -103,10 +116,21 @@ class NetworkHandler:
                 self.client_conn.close()
                 self.client_conn = None
                 self.client_addr = None
+                
+    def shutdown(self):
+        if self.server_socket:
+            try:
+                self.server_socket.close()
+            except:
+                pass
 
 
 import math
 def arduino_command_loop(arduino_serial):
+
+    if not arduino_serial:
+        return
+
     """
     Regularly flush buffered command to Arduino at fixed rate.
     """
@@ -152,11 +176,16 @@ def telemetry_send_loop(network_handler, telemetry_manager):
 
 def main():
     # Setup Arduino connection
-    arduino_serial = ArduinoSerial(port="/dev/ttyACM0", baudrate=115200)
-    try:
-        arduino_serial.start()
-    except:
-        print("[Dev] Running without Arduino")
+    if RUNNING_ON_PI:
+        arduino_serial = ArduinoSerial(port="/dev/ttyACM0", baudrate=115200)
+        try:
+            arduino_serial.start()
+        except Exception as e:
+            print(f"[Dev] Arduino failed: {e}")
+            arduino_serial = None
+    else:
+        print("[Dev] Running in simulation mode (Mac)")
+        arduino_serial = None
 
     # Telemetry manager
     telemetry_manager = TelemetryManager(arduino_serial)
@@ -183,9 +212,9 @@ def main():
             time.sleep(1)
     except KeyboardInterrupt:
         print("[Main] Shutting down.")
-        arduino_serial.disconnect()
-        network_handler.server_socket.close()
-
+        if arduino_serial:
+            arduino_serial.disconnect()
+        network_handler.shutdown()
 
 if __name__ == "__main__":
     main()

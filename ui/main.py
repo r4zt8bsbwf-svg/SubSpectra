@@ -12,8 +12,9 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPainter, QColor, QFont
 
+USE_LOCAL = True
 
-PI_IP = "127.0.0.1"
+PI_IP = "127.0.0.1" if USE_LOCAL else "192.168.2.2"
 PI_PORT = 5055
 
 
@@ -27,32 +28,60 @@ class PiClient:
         self.latest_data = {}
 
     def connect(self):
+        print("Connecting to Pi...")
+
         try:
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+
+            self.sock.settimeout(1.0)
+
             self.sock.connect((PI_IP, PI_PORT))
+
+            # Once connected, remove timeout for normal operation
+            self.sock.settimeout(None)
+
             self.connected = True
             threading.Thread(target=self.receive_loop, daemon=True).start()
-        except:
+
+        except Exception as e:
+            print("Connection failed:", e)
             self.connected = False
 
     def receive_loop(self):
+        print("Receive thread started")
+        buffer = ""
+        self.sock.settimeout(0.5)
+
         while self.connected:
             try:
-                data = self.sock.recv(4096)
-                if not data:
+                chunk = self.sock.recv(4096)
+                if not chunk:
                     self.connected = False
                     break
 
-                for line in data.decode().splitlines():
-                    if not line.strip():
+                buffer += chunk.decode()
+
+                # Process full lines only
+                while "\n" in buffer:
+                    line, buffer = buffer.split("\n", 1)
+                    line = line.strip()
+                    if not line:
                         continue
-                    pkt = json.loads(line)
-                    with self.lock:
-                        self.latest_data = pkt
-            except:
+
+                    try:
+                        pkt = json.loads(line)
+                        with self.lock:
+                            self.latest_data = pkt
+                    except json.JSONDecodeError:
+                        # Ignore partial/bad packet
+                        pass
+
+            except socket.timeout:
+                continue
+            except Exception:
                 self.connected = False
                 break
-
+            
     def get_latest(self):
         with self.lock:
             return dict(self.latest_data)
@@ -109,9 +138,20 @@ class OrientationWidget(gl.GLViewWidget):
         self.yaw = 0
 
     def set_orientation(self, roll, pitch, yaw):
-        self.roll = roll or 0
-        self.pitch = pitch or 0
-        self.yaw = yaw or 0
+        roll = roll or 0
+        pitch = pitch or 0
+        yaw = yaw or 0
+
+        # Only update if change is meaningful
+        if abs(self.roll - roll) < 0.01 and \
+           abs(self.pitch - pitch) < 0.01 and \
+           abs(self.yaw - yaw) < 0.01:
+           return
+
+        self.roll = roll
+        self.pitch = pitch
+        self.yaw = yaw
+
         self.update_model()
 
     def update_model(self):
@@ -138,8 +178,12 @@ class DisplayWidget(QWidget):
         self.setMinimumSize(1280, 720)
 
         self.timer = QTimer()
-        self.timer.timeout.connect(self.update)
-        self.timer.start(1000 // 30)
+        self.timer.timeout.connect(self.update_orientation)
+        self.timer.start(40)
+        
+        self.sim_roll = 0
+        self.sim_pitch = 0
+        self.sim_yaw = 0
         
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -147,28 +191,42 @@ class DisplayWidget(QWidget):
         if hasattr(self.parent(), "orientation"):
             height = self.height()
             self.parent().orientation.setGeometry(20, height - 270, 250, 250)
-
+            
+    def update_orientation(self):
+        self.cached_data = self.client.get_latest()
+        data = self.cached_data
+        
+        if self.client.connected:
+            pi_data = data.get("pi", {})
+            orientation = pi_data.get("orientation", {})
+            
+            roll = orientation.get("roll", 0)
+            pitch = orientation.get("pitch", 0)
+            yaw = orientation.get("yaw", 0)
+            
+        else:
+            self.sim_roll += 1
+            self.sim_pitch += 0.5
+            self.sim_yaw += 0.2
+            
+            roll = self.sim_roll
+            pitch = self.sim_pitch
+            yaw = self.sim_yaw
+            
+        self.parent().orientation.set_orientation(roll, pitch, yaw)
+        
+        self.update()
+            
     def paintEvent(self, event):
         painter = QPainter(self)
 
         width = self.width()
         height = self.height()
         
-        data = self.client.get_latest()
-        
-        pi_data = data.get("pi", {})
-        orientation = pi_data.get("orientation", {})
-
-        roll = orientation.get("roll", 0)
-        pitch = orientation.get("pitch", 0)
-        yaw = orientation.get("yaw", 0)
-        
-        self.parent().orientation.set_orientation(roll, pitch, yaw)
-        
         # ---- Camera Background (Black for now) ----
         painter.fillRect(0, 0, width, height, QColor(0, 0, 0))
 
-        data = self.client.get_latest()
+        data = getattr(self, "cached_data", {})
         arduino = data.get("arduino", {})
         timestamp = data.get("timestamp", 0)
 
@@ -193,6 +251,10 @@ class DisplayWidget(QWidget):
 
         # ---- Connection Status ----
         painter.drawText(20, y, f"Pi Connected: {self.client.connected}")
+        y += 25
+        
+        mode = "LIVE" if self.client.connected else "SIM"
+        painter.drawText(20, y, f"Mode: {mode}")
         y += 25
 
         # ---- Motor Visualization (Bottom Right) ----

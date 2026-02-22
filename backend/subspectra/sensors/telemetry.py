@@ -4,7 +4,10 @@ import time
 import subprocess
 import platform
 
-from subspectra.sensors.imu_bno055 import BNO055IMU
+if platform.system() == "Linux":
+    from subspectra.sensors.imu_bno055 import BNO055IMU
+else:
+    BNO055IMU = None
 
 class TelemetryManager:
     """
@@ -18,7 +21,11 @@ class TelemetryManager:
         self.pi_sensor_data = {}
         self.lock = threading.Lock()
         
-        self.imu = BNO055IMU()
+        if BNO055IMU:
+            self.imu = BNO055IMU()
+        else:
+            self.imu = None
+        self.sim_t = 0
 
     # ---- Pi sensor update API ---- #
     def update_pi_sensors(self, data_dict):
@@ -45,7 +52,16 @@ class TelemetryManager:
         pkt["timestamp"] = time.time()
 
         # Add Arduino data
-        arduino_data = self.arduino_serial.get_latest_sensor()
+        if self.arduino_serial:
+            arduino_data = self.arduino_serial.get_latest_sensor()
+        else:
+            arduino_data = {
+                "ultrasonic_cm": 50,
+                "ph_raw": 512,
+                "large": [0,0,0,0],
+                "small": [0,0,0,0]
+            }
+
         pkt["arduino"] = arduino_data
 
         # Add Pi sensor data
@@ -56,10 +72,19 @@ class TelemetryManager:
         pkt["pi"]["cpu_temp"] = self.get_cpu_temp()
         
         # IMU orientation
-        orientation = self.imu.get_orientation()
-        pkt["pi"]["orientation"] = orientation if orientation else {}
-        
-        print(pkt["pi"].get("orientation"))
+        if self.imu:
+            orientation = self.imu.get_orientation()
+            pkt["pi"]["orientation"] = orientation if orientation else {}
+        else:
+            import math
+            
+            self.sim_t += 0.1
+            
+            pkt["pi"]["orientation"] = {
+                "roll": 10 * math.sin(self.sim_t),
+                "pitch": 10 * math.cos(self.sim_t),
+                "yaw": 5 * math.sin(self.sim_t /2)
+            }
         
         return pkt
 
