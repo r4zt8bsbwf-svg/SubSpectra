@@ -3,5 +3,5 @@ adafruit-circuitpython-bno055
 evdev
 depthai
 opencv-python
-bumpy
+numpy
 pyserial
