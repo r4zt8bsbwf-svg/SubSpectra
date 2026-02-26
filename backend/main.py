@@ -3,11 +3,14 @@ import time
 import socket
 import json
 import platform
+import base64
+import cv2
 
 from subspectra.control.arduino import ArduinoSerial
 from subspectra.sensors.telemetry import TelemetryManager
 from subspectra.control.control_system import ControlSystem
 from subspectra.control.ps5_controller import PS5Controller
+from subspectra.camera.oakd import OakDCamera
 
 RUNNING_ON_PI = platform.system() == "Linux"
 
@@ -129,16 +132,25 @@ class NetworkHandler:
 
 
 
-def telemetry_send_loop(network_handler, telemetry_manager):
+def telemetry_send_loop(network_handler, telemetry_manager, camera):
     """
     Build telemetry packet and send to Mac at fixed rate.
     """
     interval = 1.0 / TELEMETRY_HZ
     while True:
         pkt = telemetry_manager.build_telemetry_packet()
+        frame = camera.get_frame()
+        if frame is not None:
+            try:
+                _, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                encoded = base64.b64encode(buffer).decode("utf-8")
+                pkt["pi"]["camera"] = encoded
+            except:
+                pass
         pkt_json = telemetry_manager.to_json(pkt)
         network_handler.send_telemetry(pkt_json)
         time.sleep(interval)
+        
         
 def control_loop(arduino_serial, telemetry_manager, control_system, controller):
     interval = 0.02  # 50 Hz control rate
@@ -240,6 +252,8 @@ def main():
 
     # Telemetry manager
     telemetry_manager = TelemetryManager(arduino_serial)
+    camera = OakDCamera()
+    camera.start()
     
     # Control manager
     control_system = ControlSystem()
@@ -253,7 +267,7 @@ def main():
 
     # Start telemetry send loop
     t_tel = threading.Thread(
-        target=telemetry_send_loop, args=(network_handler, telemetry_manager), daemon=True
+        target=telemetry_send_loop, args=(network_handler, telemetry_manager, camera), daemon=True
     )
     t_tel.start()
     

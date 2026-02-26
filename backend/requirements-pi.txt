@@ -1,3 +1,7 @@
 adafruit-blinka
 adafruit-circuitpython-bno055
 evdev
+depthai
+opencv-python
+bumpy
+pyserial

@@ -5,6 +5,9 @@ import threading
 import numpy as np
 import pyqtgraph.opengl as gl
 from PySide6.QtWidgets import QVBoxLayout
+from PySide6.QtGui import QImage, QPixmap
+import base64
+import cv2
 
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget
@@ -224,9 +227,24 @@ class DisplayWidget(QWidget):
         height = self.height()
         
         # ---- Camera Background (Black for now) ----
-        painter.fillRect(0, 0, width, height, QColor(0, 0, 0))
-
         data = getattr(self, "cached_data", {})
+        
+        camera_data = data.get("pi", {}).get("camera", None)
+        
+        if camera_data:
+            try:
+                jpg = base64.b64decode(camera_data)
+                np_arr = np.frombuffer(jpg, np.uint8)
+                frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+            
+                h, w, ch = frame.shape
+                bytes_per_line = ch * w
+                qimg = QImage(frame.data, w, h, bytes_per_line, QImage.Format_BGR888)
+                painter.drawImage(0, 0, qimg)
+                
+            except:
+                pass
+
         arduino = data.get("arduino", {})
         timestamp = data.get("timestamp", 0)
 
