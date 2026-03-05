@@ -6,8 +6,13 @@ import platform
 
 if platform.system() == "Linux":
     from subspectra.sensors.imu_bno055 import BNO055IMU
+    from subspectra.sensors.pressure import PressureSensor
+    from subspectra.sensors.temperature import TemperatureSensor
 else:
     BNO055IMU = None
+    PressureSensor = None
+    TemperatureSensor = None
+    
 
 class TelemetryManager:
     """
@@ -26,6 +31,170 @@ class TelemetryManager:
         else:
             self.imu = None
         self.sim_t = 0
+        
+        # Pressure sensor
+        if PressureSensor:
+            try:
+                self.pressure_sensor = PressureSensor()
+            except Exception as e:
+                print(f"[Telemetry] Pressure sensor init failed: {e}")
+                self.pressure_sensor = None
+        else:
+            self.pressure_sensor = None
+            
+        # Temperature sensor
+        if TemperatureSensor:
+            try:
+                self.temperature_sensor = TemperatureSensor()
+            except Exception as e:
+                print(f"[Telemetry] Temperature sensor init failed: {e}")
+                self.temperature_sensor = None
+        else:
+            self.temperature_sensor = None
+            
+        self.sensor_thread = None
+        self.sensor_thread_running = False
+        
+        # watchdog tracking
+        self.last_sensor_update = time.time()
+        self.sensor_timeout = 2.0 # seconds before sensor considered stalled
+        
+        # Depth auto-calibration
+        self.surface_pressure_kpa = None
+        self.depth_calibrated = False
+        
+        # error counters
+        self.sensor_errors = {
+            "pressure" : 0,
+            "temperature": 0,
+            "imu": 0
+}
+        
+    def start_sensor_thread(self):
+        """Start background sensor polling thread."""
+        if self.sensor_thread is None:
+            self.sensor_thread_running = True
+            self.sensor_thread = threading.Thread(target=self._sensor_loop, daemon=True)
+            self.sensor_thread.start()
+            
+    def stop_sensor_thread(self):
+        """Stop background sensor polling."""
+        self.sensor_thread_running = False
+        
+    def _sensor_loop(self):
+        """Continuously read Pi sensors and store latest values."""
+        while self.sensor_thread_running:
+
+            data = {}
+
+            # Pressure sensor
+            if self.pressure_sensor:
+                try:
+                    pressure_data = self.pressure_sensor.read()
+
+                    if pressure_data:
+                        pressure_kpa = pressure_data.get("pressure_kpa")
+
+                        if pressure_kpa is not None:
+                            # auto depth calibration
+                            if not self.depth_calibrated:
+                                self.surface_pressure_kpa = pressure_kpa
+                                self.depth_calibrated = True
+                                print(f"[Telemetry] Depth calibrated at {pressure_kpa:.2f} kPa")
+
+                            # -------- DEPTH CALCULATION --------
+                            depth_m = max(
+                                 0.0,
+                                 (pressure_kpa - self.surface_pressure_kpa) / 9.80665
+                            )
+
+                            pressure_data["depth_m"] = round(depth_m, 2)
+
+                        data.update(pressure_data)
+                        self.sensor_errors["pressure"] = 0
+
+                    else:
+                        self.sensor_errors["pressure"] += 1
+
+                except Exception as e:
+                    print(f"[Telemetry] Pressure read error: {e}")
+                    self.sensor_errors["pressure"] += 1
+
+            # Temperature sensor
+            if self.temperature_sensor:
+                try:
+                    temp_data = self.temperature_sensor.read()
+                    if temp_data:
+                        data.update(temp_data)
+                        self.sensor_errors["temperature"] = 0
+                    else:
+                        self.sensor_errors["temperature"] += 1
+                except Exception as e:
+                    print(f"[Telemetry] Temperature read error: {e}")
+
+            # IMU orientation
+            if self.imu:
+                try:
+                    orientation = self.imu.get_orientation()
+                    if orientation:
+                        data["orientation"] = orientation
+                        self.sensor_errors["imu"] = 0
+                    else:
+                        self.sensor_errors["imu"] += 1
+                except Exception as e:
+                    print(f"[Telemetry] IMU read error: {e}")
+
+            # Update shared sensor data
+            if data:
+                self.update_pi_sensors(data)
+                self.last_sensor_update = time.time()
+                
+            # Global sensor timeout watchdog
+            if time.time() - self.last_sensor_update > self.sensor_timeout:
+                print("[Telemetry] Sensor thread stalled — forcing resets")
+                self._reset_pressure()
+                self._reset_temperature()
+                self._reset_imu()
+                self.last_sensor_update = time.time()
+                
+            # Watchdog reset logic
+            if self.sensor_errors["pressure"] > 5:
+                self._reset_pressure()
+
+            if self.sensor_errors["temperature"] > 5:
+                self._reset_temperature()
+
+            if self.sensor_errors["imu"] > 5:
+                self._reset_imu()
+
+            # Sensor update rate (10 Hz)
+            time.sleep(0.1)
+            
+    def _reset_pressure(self):
+        try:
+            print("[Telemetry] Resetting pressure sensor")
+            self.pressure_sensor = PressureSensor()
+            self.sensor_errors["pressure"] = 0
+        except Exception as e:
+            print(f"[Telemetry] Pressure reset failed: {e}")
+
+
+    def _reset_temperature(self):
+        try:
+            print("[Telemetry] Resetting temperature sensor")
+            self.temperature_sensor = TemperatureSensor()
+            self.sensor_errors["temperature"] = 0
+        except Exception as e:
+            print(f"[Telemetry] Temperature reset failed: {e}")
+
+
+    def _reset_imu(self):
+        try:
+            print("[Telemetry] Resetting IMU")
+            self.imu = BNO055IMU()
+            self.sensor_errors["imu"] = 0
+        except Exception as e:
+            print(f"[Telemetry] IMU reset failed: {e}")
 
     # ---- Pi sensor update API ---- #
     def update_pi_sensors(self, data_dict):
@@ -57,7 +226,8 @@ class TelemetryManager:
         else:
             arduino_data = {
                 "ultrasonic_cm": 50,
-                "ph_raw": 512,
+                "ph": 7.0,
+                "tds": 350,
                 "large": [0,0,0,0],
                 "small": [0,0,0,0]
             }
@@ -66,30 +236,13 @@ class TelemetryManager:
 
         # Add Pi sensor data
         with self.lock:
-            pkt["pi"] = dict(self.pi_sensor_data)
+            pkt["pi"] = dict(self.pi_sensor_data) if self.pi_sensor_data else {}
 
         # Pi CPU
         pkt["pi"]["cpu_temp"] = self.get_cpu_temp()
         
-        # IMU orientation
-        if self.imu:
-            orientation = self.imu.get_orientation()
-            #pkt["pi"]["orientation"] = orientation if orientation else {}
-        else:
-            orientation = None
-            # sim values below
-            #import math
-            
-            #self.sim_t += 0.1
-            
-            #pkt["pi"]["orientation"] = {
-                #"roll": 10 * math.sin(self.sim_t),
-                #"pitch": 10 * math.cos(self.sim_t),
-                #"yaw": 5 * math.sin(self.sim_t /2)
-            #}
-        
-        pkt["pi"]["orientation"] = orientation or self.pi_sensor_data.get("orientation", {})
         return pkt
+        
 
     # ---- Output helpers ---- #
     def to_json(self, pkt):

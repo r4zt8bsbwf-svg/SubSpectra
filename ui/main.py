@@ -6,7 +6,6 @@ import numpy as np
 import pyqtgraph.opengl as gl
 from PySide6.QtWidgets import QVBoxLayout
 from PySide6.QtGui import QImage, QPixmap
-import base64
 import cv2
 
 from PySide6.QtWidgets import (
@@ -19,6 +18,7 @@ USE_LOCAL = False
 
 PI_IP = "127.0.0.1" if USE_LOCAL else "192.168.2.2"
 PI_PORT = 5055
+VIDEO_PORT = 5056
 
 
 # ---------------- Network Client ---------------- #
@@ -31,13 +31,15 @@ class PiClient:
         self.latest_data = {}
 
     def connect(self):
+        if USE_LOCAL:
+            return
+            
         print("Connecting to Pi...")
 
         try:
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-
             self.sock.settimeout(1.0)
-
+            
             self.sock.connect((PI_IP, PI_PORT))
 
             # Once connected, remove timeout for normal operation
@@ -88,6 +90,61 @@ class PiClient:
     def get_latest(self):
         with self.lock:
             return dict(self.latest_data)
+            
+class VideoClient:
+    def __init__(self):
+        self.sock = None
+        self.connected = False
+        self.lock = threading.Lock()
+        self.latest_frame = None
+
+    def connect(self):
+        print("Connecting to video stream...")
+
+        try:
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.sock.connect((PI_IP, VIDEO_PORT))
+
+            self.connected = True
+            threading.Thread(target=self.receive_loop, daemon=True).start()
+
+        except Exception as e:
+            print("Video connection failed:", e)
+            self.connected = False
+
+    def receive_loop(self):
+        buffer = b""
+
+        while self.connected:
+            try:
+                # Receive frame size
+                while len(buffer) < 4:
+                    buffer += self.sock.recv(4096)
+
+                size = int.from_bytes(buffer[:4], byteorder="big")
+                buffer = buffer[4:]
+
+                # Receive full frame
+                while len(buffer) < size:
+                    buffer += self.sock.recv(4096)
+
+                frame_data = buffer[:size]
+                buffer = buffer[size:]
+
+                np_arr = np.frombuffer(frame_data, np.uint8)
+                frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+
+                if frame is not None:
+                    with self.lock:
+                        self.latest_frame = frame
+
+            except Exception:
+                self.connected = False
+                break
+
+    def get_frame(self):
+        with self.lock:
+            return self.latest_frame
 
 class OrientationWidget(gl.GLViewWidget):
     def __init__(self, stl_path):
@@ -175,9 +232,10 @@ class OrientationWidget(gl.GLViewWidget):
 # ---------------- Main Display Widget ---------------- #
 
 class DisplayWidget(QWidget):
-    def __init__(self, client):
+    def __init__(self, client, video_client):
         super().__init__()
         self.client = client
+        self.video_client = video_client
         self.setMinimumSize(1280, 720)
 
         self.timer = QTimer()
@@ -229,21 +287,21 @@ class DisplayWidget(QWidget):
         # ---- Camera Background (Black for now) ----
         data = getattr(self, "cached_data", {})
         
-        camera_data = data.get("pi", {}).get("camera", None)
-        
-        if camera_data:
-            try:
-                jpg = base64.b64decode(camera_data)
-                np_arr = np.frombuffer(jpg, np.uint8)
-                frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
-            
-                h, w, ch = frame.shape
-                bytes_per_line = ch * w
-                qimg = QImage(frame.data, w, h, bytes_per_line, QImage.Format_BGR888)
-                painter.drawImage(0, 0, qimg)
-                
-            except:
-                pass
+        frame = self.video_client.get_frame()
+
+        if frame is not None:
+            h, w, ch = frame.shape
+            bytes_per_line = ch * w
+
+            qimg = QImage(
+                frame.data,
+                w,
+                h,
+                bytes_per_line,
+                QImage.Format_BGR888
+            )
+
+            painter.drawImage(0, 0, qimg)
 
         arduino = data.get("arduino", {})
         timestamp = data.get("timestamp", 0)
@@ -256,10 +314,26 @@ class DisplayWidget(QWidget):
         painter.drawText(20, y, "SubSpectra Sensors")
         y += 30
 
+        # Ultrasonic
         painter.drawText(20, y, f"Ultrasonic: {arduino.get('ultrasonic_cm', '--')} cm")
         y += 25
 
-        painter.drawText(20, y, f"pH Raw: {arduino.get('ph_raw', '--')}")
+        # pH
+        painter.drawText(20, y, f"pH: {arduino.get('ph', '--')}")
+        y += 25
+
+        # TDS
+        painter.drawText(20, y, f"TDS: {arduino.get('tds', '--')} ppm")
+        y += 25
+
+        # Pressure
+        depth = data.get("pi", {}).get("depth_m", "--")
+        painter.drawText(20, y, f"Depth: {depth} m")
+        y += 25
+
+        # Temperature
+        temp = data.get("pi", {}).get("temperature_c", "--")
+        painter.drawText(20, y, f"Water Temp: {temp} °C")
         y += 25
 
         # ---- CPU Temp Placeholder ----
@@ -404,8 +478,9 @@ class MainWindow(QMainWindow):
         self.showFullScreen()
 
         self.client = PiClient()
+        self.video_client = VideoClient()
 
-        self.display = DisplayWidget(self.client)
+        self.display = DisplayWidget(self.client, self.video_client)
         self.setCentralWidget(self.display)
 
         self.orientation = OrientationWidget("SubSpectra_v3.stl")
@@ -421,6 +496,9 @@ class MainWindow(QMainWindow):
     def try_connect(self):
         if not self.client.connected:
             self.client.connect()
+
+        if not self.video_client.connected:
+            self.video_client.connect()
 
 
 # ---------------- Entry ---------------- #

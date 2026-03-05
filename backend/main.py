@@ -19,6 +19,7 @@ TELEMETRY_HZ = 15.0
 COMMAND_LOOP_HZ = 15.0
 HOST = "0.0.0.0"    # listen on all interfaces
 PORT = 5055         # same as earlier testing
+VIDEO_PORT = 5056
 
 # Motor command limits
 # Expect motors list length == 8, values in [-1.0, 1.0]
@@ -129,7 +130,64 @@ class NetworkHandler:
             except:
                 pass
 
+class VideoServer:
+    """
+    Streams JPEG frames to a single client over TCP.
+    """
 
+    def __init__(self, camera):
+        self.camera = camera
+        self.server_socket = None
+        self.client_conn = None
+        self.lock = threading.Lock()
+
+    def start(self):
+        t = threading.Thread(target=self._server_loop, daemon=True)
+        t.start()
+
+    def _server_loop(self):
+        self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+
+        self.server_socket.bind((HOST, VIDEO_PORT))
+        self.server_socket.listen(1)
+
+        print(f"[Video] Listening on {HOST}:{VIDEO_PORT}")
+
+        while True:
+            conn, addr = self.server_socket.accept()
+            print(f"[Video] Client connected {addr}")
+
+            with self.lock:
+                self.client_conn = conn
+
+            try:
+                self._video_loop(conn)
+            except Exception as e:
+                print(f"[Video] Stream error: {e}")
+            finally:
+                print("[Video] Client disconnected")
+                with self.lock:
+                    self.client_conn = None
+
+    def _video_loop(self, conn):
+        while True:
+            frame = self.camera.get_frame()
+
+            if frame is None:
+                time.sleep(0.01)
+                continue
+
+            try:
+                _, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                data = buffer.tobytes()
+
+                size = len(data).to_bytes(4, byteorder="big")
+
+                conn.sendall(size + data)
+
+            except Exception:
+                break
 
 
 def telemetry_send_loop(network_handler, telemetry_manager, camera):
@@ -139,14 +197,6 @@ def telemetry_send_loop(network_handler, telemetry_manager, camera):
     interval = 1.0 / TELEMETRY_HZ
     while True:
         pkt = telemetry_manager.build_telemetry_packet()
-        frame = camera.get_frame()
-        if frame is not None:
-            try:
-                _, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                encoded = base64.b64encode(buffer).decode("utf-8")
-                pkt["pi"]["camera"] = encoded
-            except:
-                pass
         pkt_json = telemetry_manager.to_json(pkt)
         network_handler.send_telemetry(pkt_json)
         time.sleep(interval)
@@ -252,8 +302,13 @@ def main():
 
     # Telemetry manager
     telemetry_manager = TelemetryManager(arduino_serial)
+    telemetry_manager.start_sensor_thread()
+    
     camera = OakDCamera()
     camera.start()
+    
+    video_server = VideoServer(camera)
+    video_server.start()
     
     # Control manager
     control_system = ControlSystem()
