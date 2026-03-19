@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPainter, QColor, QFont
 
-USE_LOCAL = False
+USE_LOCAL = False #True
 
 PI_IP = "127.0.0.1" if USE_LOCAL else "192.168.2.2"
 PI_PORT = 5055
@@ -31,9 +31,6 @@ class PiClient:
         self.latest_data = {}
 
     def connect(self):
-        if USE_LOCAL:
-            return
-            
         print("Connecting to Pi...")
 
         try:
@@ -44,8 +41,10 @@ class PiClient:
 
             # Once connected, remove timeout for normal operation
             self.sock.settimeout(None)
-
             self.connected = True
+            
+            print("Connected to backend")
+            
             threading.Thread(target=self.receive_loop, daemon=True).start()
 
         except Exception as e:
@@ -99,7 +98,8 @@ class VideoClient:
         self.latest_frame = None
 
     def connect(self):
-        print("Connecting to video stream...")
+        if not self.connected:
+            print("Connecting to video stream...")
 
         try:
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -109,7 +109,8 @@ class VideoClient:
             threading.Thread(target=self.receive_loop, daemon=True).start()
 
         except Exception as e:
-            print("Video connection failed:", e)
+            if self.connected:
+                print("Video connection failed:", e)
             self.connected = False
 
     def receive_loop(self):
@@ -256,6 +257,10 @@ class DisplayWidget(QWidget):
     def update_orientation(self):
         self.cached_data = self.client.get_latest()
         data = self.cached_data
+        
+        status = data.get("status", {})
+        camera_active = status.get("camera_active", False)
+        self.parent().camera_available = camera_active
         
         if self.client.connected:
             pi_data = data.get("pi", {})
@@ -473,6 +478,8 @@ class DisplayWidget(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        
+        self.camera_available = False
 
         self.setWindowTitle("SubSpectra Topside")
         self.showFullScreen()
@@ -497,7 +504,7 @@ class MainWindow(QMainWindow):
         if not self.client.connected:
             self.client.connect()
 
-        if not self.video_client.connected:
+        if self.camera_available and not self.video_client.connected:
             self.video_client.connect()
 
 

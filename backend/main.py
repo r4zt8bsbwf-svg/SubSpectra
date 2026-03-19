@@ -13,6 +13,7 @@ from subspectra.control.ps5_controller import PS5Controller
 from subspectra.camera.oakd import OakDCamera
 
 RUNNING_ON_PI = platform.system() == "Linux"
+RUNNING = True
 
 # ------------------ Configuration ------------------ #
 TELEMETRY_HZ = 15.0
@@ -55,14 +56,16 @@ class NetworkHandler:
 
         self.server_socket.bind((HOST, PORT))
         self.server_socket.listen(1)
+        self.server_socket.settimeout(1.0)
 
         print(f"[Network] Listening on {HOST}:{PORT}")
 
-        while True:
+        while RUNNING:
             try:
                 conn, addr = self.server_socket.accept()
+            except socket.timeout:
+                continue
             except OSError:
-                # Socket was closed
                 break
 
             print(f"[Network] Connected by {addr}")
@@ -77,36 +80,41 @@ class NetworkHandler:
                 print(f"[Network] Client error: {e}")
             finally:
                 print(f"[Network] Disconnected {addr}")
+                
+                try:
+                    conn.close()
+                except:
+                    pass
+                    
                 with self.lock:
                     self.client_conn = None
                     self.client_addr = None
 
     def _client_loop(self, conn):
-        """Receive commands and optionally send telemetry."""
-        conn.settimeout(0.1)
-        while True:
+        buffer = ""
+
+        while RUNNING:
             try:
                 data = conn.recv(4096)
                 if not data:
                     break
-                # Parse JSON command from Mac
-                try:
-                    cmd = json.loads(data.decode('utf-8').strip())
-                    # Expect top-level "command" or direct motor list
-                    # Example: {"motors":[...]}
-                    if "motors" in cmd:
-                        # buffer command
-                        self.arduino_serial.send_command(cmd)
-                except json.JSONDecodeError as e:
-                    print(f"[Network] Bad JSON command: {e}")
-            except socket.timeout:
-                # No incoming data, continue
-                pass
-            except Exception as e:
-                print(f"[Network] Recv error: {e}")
-                break
 
-            time.sleep(0.001)
+                buffer += data.decode("utf-8")
+
+                while "\n" in buffer:
+                    line, buffer = buffer.split("\n", 1)
+
+                    try:
+                        cmd = json.loads(line.strip())
+
+                        if "motors" in cmd and self.arduino_serial:
+                            self.arduino_serial.send_command(cmd)
+
+                    except json.JSONDecodeError:
+                        print("[Network] Bad JSON packet")
+
+            except socket.timeout:
+                pass
 
     def send_telemetry(self, pkt_json):
         """Send telemetry JSON to connected client if any."""
@@ -124,6 +132,12 @@ class NetworkHandler:
                 self.client_addr = None
                 
     def shutdown(self):
+        if self.client_conn:
+            try:
+                self.client_conn.close()
+            except:
+                pass
+
         if self.server_socket:
             try:
                 self.server_socket.close()
@@ -151,12 +165,18 @@ class VideoServer:
 
         self.server_socket.bind((HOST, VIDEO_PORT))
         self.server_socket.listen(1)
+        self.server_socket.settimeout(1.0)
 
         print(f"[Video] Listening on {HOST}:{VIDEO_PORT}")
 
-        while True:
-            conn, addr = self.server_socket.accept()
-            print(f"[Video] Client connected {addr}")
+        while RUNNING:
+            try:
+                conn, addr = self.server_socket.accept()
+                print(f"[Video] Client connected {addr}")
+            except socket.timeout:
+                continue
+            except OSError:
+                break
 
             with self.lock:
                 self.client_conn = conn
@@ -167,11 +187,18 @@ class VideoServer:
                 print(f"[Video] Stream error: {e}")
             finally:
                 print("[Video] Client disconnected")
+                
+                try:
+                    conn.close()
+                except:
+                    pass
+                    
                 with self.lock:
                     self.client_conn = None
 
     def _video_loop(self, conn):
-        while True:
+        while RUNNING:
+            conn.settimeout(1.0)
             frame = self.camera.get_frame()
 
             if frame is None:
@@ -183,11 +210,27 @@ class VideoServer:
                 data = buffer.tobytes()
 
                 size = len(data).to_bytes(4, byteorder="big")
-
-                conn.sendall(size + data)
+                
+                try:
+                    conn.sendall(size + data)
+                except:
+                    break
 
             except Exception:
                 break
+                
+    def shutdown(self):
+        if self.client_conn:
+            try:
+                self.client_conn.close()
+            except:
+                pass
+
+        if self.server_socket:
+            try:
+                self.server_socket.close()
+            except:
+                pass
 
 
 def telemetry_send_loop(network_handler, telemetry_manager, camera):
@@ -195,7 +238,7 @@ def telemetry_send_loop(network_handler, telemetry_manager, camera):
     Build telemetry packet and send to Mac at fixed rate.
     """
     interval = 1.0 / TELEMETRY_HZ
-    while True:
+    while RUNNING:
         pkt = telemetry_manager.build_telemetry_packet()
         pkt_json = telemetry_manager.to_json(pkt)
         network_handler.send_telemetry(pkt_json)
@@ -203,17 +246,20 @@ def telemetry_send_loop(network_handler, telemetry_manager, camera):
         
         
 def control_loop(arduino_serial, telemetry_manager, control_system, controller):
-    interval = 0.02  # 50 Hz control rate
+    interval = 0.02
+    next_time = time.time()
+    next_time += time.time()  # 50 Hz control rate
     
     sim_roll = 15.0   # start tilted 15 degrees
     sim_pitch = -10.0
     sim_depth = 0.0
 
-    while True:
-        imu_data = {
+    while RUNNING:
+        pi_data = telemetry_manager.pi_sensor_data
+        imu_data = pi_data.get("orientation", {
             "roll": sim_roll,
             "pitch": sim_pitch
-        }
+        })
         depth = sim_depth
 
         pilot_input = controller.get_axes()
@@ -272,22 +318,29 @@ def control_loop(arduino_serial, telemetry_manager, control_system, controller):
         sim_pitch *= 0.98
         sim_roll  *= 0.98
         
-        telemetry_manager.update_pi_sensors({
-            "orientation": {
-                "roll": sim_roll,
-                "pitch": sim_pitch,
-                "yaw": 0.0
-            }
-        })
+        if not RUNNING_ON_PI:
+            telemetry_manager.update_pi_sensors({
+                "orientation": {
+                    "roll": sim_roll,
+                    "pitch": sim_pitch,
+                    "yaw": 0.0
+                }
+            })
 
         if arduino_serial:
-            arduino_serial.send_command(motors)
+            arduino_serial.send_command({
+                "motors": motors
+            })
             arduino_serial.flush_command()
 
-        time.sleep(interval)
+        next_time += interval
+        sleep_time = next_time - time.time()
+        if sleep_time > 0:
+            time.sleep(sleep_time)
 
 
 def main():
+    global RUNNING
     # Setup Arduino connection
     if RUNNING_ON_PI:
         arduino_serial = ArduinoSerial(port="/dev/ttyACM0", baudrate=115200)
@@ -299,16 +352,21 @@ def main():
     else:
         print("[Dev] Running in simulation mode (Mac)")
         arduino_serial = None
+    
+    camera = None
+    video_server = None
+    
+    if RUNNING_ON_PI:
+        camera = OakDCamera()
+        camera.start()
+        
+        video_server = VideoServer(camera)
+        video_server.start()
 
     # Telemetry manager
-    telemetry_manager = TelemetryManager(arduino_serial)
-    telemetry_manager.start_sensor_thread()
-    
-    camera = OakDCamera()
-    camera.start()
-    
-    video_server = VideoServer(camera)
-    video_server.start()
+    telemetry_manager = TelemetryManager(arduino_serial, camera)
+    if RUNNING_ON_PI:
+        telemetry_manager.start_sensor_thread()
     
     # Control manager
     control_system = ControlSystem()
@@ -336,14 +394,29 @@ def main():
 
     print("[Main] System running. Ctrl+C to exit.")
     try:
-        while True:
+        while RUNNING:
             controller.poll()
             time.sleep(0.01)
     except KeyboardInterrupt:
         print("[Main] Shutting down.")
+        RUNNING = False
+        
+        time.sleep(0.5)
+        
         if arduino_serial:
             arduino_serial.disconnect()
+            
         network_handler.shutdown()
+        telemetry_manager.stop_sensor_thread()
+        
+        if video_server:
+            video_server.shutdown()
+        
+        if camera:
+            try:
+                camera.stop()
+            except:
+                pass
 
 if __name__ == "__main__":
     main()

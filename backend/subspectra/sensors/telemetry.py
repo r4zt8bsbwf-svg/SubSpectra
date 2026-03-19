@@ -19,7 +19,8 @@ class TelemetryManager:
     Collects data from ArduinoSerial and other sensor sources.
     Packages JSON telemetry for the topside UI.
     """
-    def __init__(self, arduino_serial):
+    def __init__(self, arduino_serial, camera=None):
+        self.camera = camera
         self.arduino_serial = arduino_serial
 
         # Additional Pi-based sensor data can be added here
@@ -119,6 +120,7 @@ class TelemetryManager:
                 except Exception as e:
                     print(f"[Telemetry] Pressure read error: {e}")
                     self.sensor_errors["pressure"] += 1
+                    
 
             # Temperature sensor
             if self.temperature_sensor:
@@ -131,6 +133,8 @@ class TelemetryManager:
                         self.sensor_errors["temperature"] += 1
                 except Exception as e:
                     print(f"[Telemetry] Temperature read error: {e}")
+                    self.sensor_errors["temperature"] += 1
+                    
 
             # IMU orientation
             if self.imu:
@@ -143,6 +147,8 @@ class TelemetryManager:
                         self.sensor_errors["imu"] += 1
                 except Exception as e:
                     print(f"[Telemetry] IMU read error: {e}")
+                    self.sensor_errors["imu"] += 1
+                    
 
             # Update shared sensor data
             if data:
@@ -151,10 +157,8 @@ class TelemetryManager:
                 
             # Global sensor timeout watchdog
             if time.time() - self.last_sensor_update > self.sensor_timeout:
-                print("[Telemetry] Sensor thread stalled — forcing resets")
-                self._reset_pressure()
-                self._reset_temperature()
-                self._reset_imu()
+                if platform.system == "Linux":
+                    print("[Telemetry] WARNING: Sensor thread stalled")
                 self.last_sensor_update = time.time()
                 
             # Watchdog reset logic
@@ -219,6 +223,11 @@ class TelemetryManager:
         pkt = {}
         # Timestamp is useful for logging, UI, and replay
         pkt["timestamp"] = time.time()
+        
+        pkt["status"] = {
+            "arduino_connected": self.arduino_serial is not None,
+            "camera_active": self.camera is not None  # you can refine later
+        }
 
         # Add Arduino data
         if self.arduino_serial:
@@ -232,13 +241,35 @@ class TelemetryManager:
                 "small": [0,0,0,0]
             }
 
-        pkt["arduino"] = arduino_data
+        # ---- SAFETY CHECK ----
+        if not isinstance(arduino_data, dict):
+            arduino_data = {}
+
+        # ---- NORMALIZATION ----
+        if "water" in arduino_data:
+            pkt["arduino"] = arduino_data
+        else:
+            pkt["arduino"] = {
+                "water": {
+                    "temp_c": arduino_data.get("temp_c"),
+                    "ph": arduino_data.get("ph"),
+                    "tds": arduino_data.get("tds"),
+                },
+                "distance": {
+                    "ultrasonic_cm": arduino_data.get("ultrasonic_cm")
+                },
+                "motors": {
+                    "large": arduino_data.get("large", [0,0,0,0]),
+                    "small": arduino_data.get("small", [0,0,0,0])
+                }
+            }
 
         # Add Pi sensor data
         with self.lock:
             pkt["pi"] = dict(self.pi_sensor_data) if self.pi_sensor_data else {}
 
         # Pi CPU
+        pkt.setdefault("pi", {})
         pkt["pi"]["cpu_temp"] = self.get_cpu_temp()
         
         return pkt
