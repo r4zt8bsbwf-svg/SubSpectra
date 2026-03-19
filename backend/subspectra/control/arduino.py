@@ -44,32 +44,41 @@ class ArduinoSerial:
             t.start()
 
     def _read_loop(self):
-        """Continuously read lines from Arduino and parse JSON."""
+        buffer = ""
+
         while self.alive:
             try:
-                raw = self.ser.readline()
+                raw = self.ser.read(1024)
 
                 if not raw:
                     continue
 
-                line = raw.decode('utf-8', errors='ignore').strip()
+                buffer += raw.decode('utf-8', errors='ignore')
 
-                if not line:
-                    continue
+                while "\n" in buffer:
+                    line, buffer = buffer.split("\n", 1)
+                    line = line.strip()
 
-                try:
-                    packet = json.loads(line)
-                    with self.lock:
-                        self.latest_sensor = packet
-                except json.JSONDecodeError:
-                    print(f"[Arduino] Bad JSON: {line}")
+                    if not line:
+                        continue
+
+                    try:
+                        packet = json.loads(line)
+
+                        print("PARSED:", packet)  # DEBUG
+
+                        with self.lock:
+                            self.latest_sensor = packet
+
+                    except json.JSONDecodeError:
+                        print(f"[Arduino] Bad JSON: {line}")
 
             except Exception as e:
                 print(f"[Arduino] Read error: {e}")
                 self.disconnect()
                 break
 
-            time.sleep(0.001)
+        time.sleep(0.001)
 
     # Public API ----------------------------------------------------------
 
