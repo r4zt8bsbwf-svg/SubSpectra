@@ -31,7 +31,7 @@ class OakDCamera:
     def _simulate_loop(self):
         import numpy as np
         while self.running:
-            self.frame = np.zeros((2234, 3456, 3), dtype=np.uint8)
+            self.frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
             self.depth_m = 1.0
             time.sleep(1/30)
 
