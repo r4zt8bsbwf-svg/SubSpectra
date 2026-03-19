@@ -31,7 +31,7 @@ class OakDCamera:
     def _simulate_loop(self):
         import numpy as np
         while self.running:
-            self.frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+            self.frame = np.zeros((480, 640, 3), dtype=np.uint8)
             self.depth_m = 1.0
             time.sleep(1/30)
 
@@ -42,7 +42,7 @@ class OakDCamera:
             # -------- RGB CAMERA --------
             cam = pipeline.create(dai.node.Camera)
             rgb = cam.build()
-            rgb_out = rgb.requestOutput((640, 480))
+            rgb_out = rgb.requestOutput((1080, 1920))
             q_rgb = rgb_out.createOutputQueue()
 
             # -------- MONO CAMERAS --------
