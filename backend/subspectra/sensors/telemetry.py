@@ -247,21 +247,22 @@ class TelemetryManager:
 
         # ---- NORMALIZATION ----
         if "water" in arduino_data:
-            pkt["arduino"] = arduino_data
+            pkt["arduino"] = {
+                "temp_c": arduino_data.get("water", {}).get("temp_c"),
+                "ph": arduino_data.get("water", {}).get("ph"),
+                "tds": arduino_data.get("water", {}).get("tds"),
+                "ultrasonic_cm": arduino_data.get("distance", {}).get("ultrasonic_cm"),
+                "large": arduino_data.get("motors", {}).get("large", [0,0,0,0]),
+                "small": arduino_data.get("motors", {}).get("small", [0,0,0,0]),
+            }
         else:
             pkt["arduino"] = {
-                "water": {
-                    "temp_c": arduino_data.get("temp_c"),
-                    "ph": arduino_data.get("ph"),
-                    "tds": arduino_data.get("tds"),
-                },
-                "distance": {
-                    "ultrasonic_cm": arduino_data.get("ultrasonic_cm")
-                },
-                "motors": {
-                    "large": arduino_data.get("large", [0,0,0,0]),
-                    "small": arduino_data.get("small", [0,0,0,0])
-                }
+                "temp_c": arduino_data.get("temp_c"),
+                "ph": arduino_data.get("ph"),
+                "tds": arduino_data.get("tds"),
+                "ultrasonic_cm": arduino_data.get("ultrasonic_cm"),
+                "large": arduino_data.get("large", [0,0,0,0]),
+                "small": arduino_data.get("small", [0,0,0,0]),
             }
 
         # Add Pi sensor data

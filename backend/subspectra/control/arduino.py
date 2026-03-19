@@ -65,8 +65,6 @@ class ArduinoSerial:
                     try:
                         packet = json.loads(line)
 
-                        print("PARSED:", packet)  # DEBUG
-
                         with self.lock:
                             self.latest_sensor = packet
 
