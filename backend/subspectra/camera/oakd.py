@@ -42,7 +42,7 @@ class OakDCamera:
             # -------- RGB CAMERA --------
             cam = pipeline.create(dai.node.Camera)
             rgb = cam.build()
-            rgb_out = rgb.requestOutput((1080, 1920))
+            rgb_out = rgb.requestOutput((1920, 1080))
             q_rgb = rgb_out.createOutputQueue()
 
             # -------- MONO CAMERAS --------
