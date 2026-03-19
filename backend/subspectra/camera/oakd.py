@@ -36,19 +36,21 @@ class OakDCamera:
     def _oakd_loop(self):
         pipeline = dai.Pipeline()
 
-        cam = pipeline.create(dai.ColorCamera)
+        cam = pipeline.create(dai.node.ColorCamera)
         cam.setPreviewSize(640, 480)
         cam.setInterleaved(False)
+        cam.setColorOrder(dai.ColorCameraProperties.ColorOrder.BGR)
+        cam.setFps(30)
 
-        xout = pipeline.create(dai.XLinkOut)
+        xout = pipeline.create(dai.node.XLinkOut)
         xout.setStreamName("rgb")
         cam.preview.link(xout.input)
 
         with dai.Device(pipeline) as device:
-            q_rbg = device.getOutputQueue(name="rgb", maxSize=4, blocking=False)
+            q_rgb = device.getOutputQueue(name="rgb", maxSize=4, blocking=False)
 
             while self.running:
-                in_frame = q.get()
+                in_frame = q_rgb.get()
                 self.frame = in_frame.getCvFrame()
 
     def get_frame(self):

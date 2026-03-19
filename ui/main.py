@@ -337,7 +337,8 @@ class DisplayWidget(QWidget):
         y += 25
 
         # Temperature
-        temp = data.get("pi", {}).get("temperature_c", "--")
+        arduino = data.get("arduino", {})
+        temp = arduino.get("temp_c", "--")
         painter.drawText(20, y, f"Water Temp: {temp} °C")
         y += 25
 
