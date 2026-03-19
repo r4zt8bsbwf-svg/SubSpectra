@@ -7,12 +7,14 @@ import pyqtgraph.opengl as gl
 from PySide6.QtWidgets import QVBoxLayout
 from PySide6.QtGui import QImage, QPixmap
 import cv2
+import time
 
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget
 )
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPainter, QColor, QFont
+from subspectra.control.ps5_controller import PS5Controller
 
 USE_LOCAL = False #True
 
@@ -89,6 +91,22 @@ class PiClient:
     def get_latest(self):
         with self.lock:
             return dict(self.latest_data)
+            
+    def send_control(self, control_dict):
+        if not self.connected or not self.sock:
+            return
+    
+        try:
+            msg = json.dumps({
+                "type": "control",
+                "data": control_dict
+            }) + "\n"
+        
+            self.sock.sendall(msg.encode("utf-8"))
+        
+        except Exception as e:
+            print("Control send failed:", e)
+            self.connected = False
             
 class VideoClient:
     def __init__(self):
@@ -500,6 +518,14 @@ class MainWindow(QMainWindow):
         self.connect_timer = QTimer()
         self.connect_timer.timeout.connect(self.try_connect)
         self.connect_timer.start(2000)
+        
+        self.controller = PS5Controller()
+        
+        self.control_thread = threading.Thread(
+            target=self.control_loop,
+            daemon=True
+        )
+        self.control_thread.start()
 
     def try_connect(self):
         if not self.client.connected:
@@ -507,6 +533,54 @@ class MainWindow(QMainWindow):
 
         if self.camera_available and not self.video_client.connected:
             self.video_client.connect()
+            
+    def control_loop(self):
+        print("[UI] Controller loop started")
+    
+        while True:
+            if self.client.connected:
+                try:
+                    self.controller.poll()
+
+                    # ---- GET INPUTS ----
+                    inputs = self.controller.get_inputs()
+
+                    # ---- MAP TO MOTORS (simple version for now) ----
+                    # You can refine this later
+                    forward = inputs.get("left_y", 0)
+                    turn = inputs.get("right_x", 0)
+                    vertical = inputs.get("right_y", 0)
+
+                    large = [
+                        forward + turn,
+                        forward - turn,
+                        forward + turn,
+                        forward - turn
+                    ]
+
+                    small = [
+                        vertical,
+                        vertical,
+                        vertical,
+                        vertical
+                    ]
+
+                    # clamp
+                    large = [max(-1, min(1, x)) for x in large]
+                    small = [max(-1, min(1, x)) for x in small]
+
+                    # ---- SEND ----
+                    self.client.send_control({
+                        "motors": {
+                            "large": large,
+                            "small": small
+                        }
+                })
+    
+                except Exception as e:
+                    print("[UI] Control error:", e)
+
+            time.sleep(0.05)  # 20 Hz
 
 
 # ---------------- Entry ---------------- #
