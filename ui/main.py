@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPainter, QColor, QFont
-from subspectra.control.ps5_controller import PS5Controller
+#from subspectra.control.ps5_controller import PS5Controller
 
 USE_LOCAL = False #True
 
@@ -519,7 +519,7 @@ class MainWindow(QMainWindow):
         self.connect_timer.timeout.connect(self.try_connect)
         self.connect_timer.start(2000)
         
-        self.controller = PS5Controller()
+       # self.controller = PS5Controller()
         
         self.control_thread = threading.Thread(
             target=self.control_loop,
