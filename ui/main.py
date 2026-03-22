@@ -24,7 +24,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPainter, QColor, QFont
 from subspectra.control.ps5_controller import PS5Controller
 
-USE_LOCAL = True #False
+USE_LOCAL = False #True
 
 PI_IP = "127.0.0.1" if USE_LOCAL else "192.168.2.2"
 PI_PORT = 5055
@@ -540,15 +540,9 @@ class MainWindow(QMainWindow):
         self.connect_timer.start(2000)
         self.controller_timer = QTimer()
         self.controller_timer.timeout.connect(self.poll_controller)
-        self.controller_timer.start(20)  # 50 Hz
+        self.controller_timer.start(50)  # 20 Hz
         
         self.controller = PS5Controller()
-        
-        self.control_thread = threading.Thread(
-            target=self.control_loop,
-            daemon=True
-        )
-        self.control_thread.start()
 
     def try_connect(self):
         if not self.client.connected:
@@ -558,53 +552,41 @@ class MainWindow(QMainWindow):
             self.video_client.connect()
             
     def control_loop(self):
-        print("[UI] Controller loop started")
-    
-        while True:
-            try:
-                # ---- GET INPUTS ----
-                axes = self.controller.get_axes()
+        try:
+            axes = self.controller.get_axes()
 
-                # ---- MAP TO MOTORS (simple version for now) ----
-                # You can refine this later
-                forward = axes.get("forward", 0)
-                turn = axes.get("yaw", 0)
-                vertical = axes.get("vertical", 0)
+            # DEBUG (add this temporarily)
+            print("AXES:", axes)
 
-                large = [
-                    forward + turn,
-                    forward - turn,
-                    forward + turn,
-                    forward - turn
-                ]
+            forward = axes.get("forward", 0)
+            turn = axes.get("yaw", 0)
+            vertical = axes.get("vertical", 0)
 
-                small = [
-                    vertical,
-                    vertical,
-                    vertical,
-                    vertical
-                ]
+            large = [
+                forward + turn,
+                forward - turn,
+                forward + turn,
+                forward - turn
+            ]
 
-                # clamp
-                large = [max(-1, min(1, x)) for x in large]
-                small = [max(-1, min(1, x)) for x in small]
+            small = [vertical] * 4
 
-                # ---- SEND ----
-                motors = {
-                    "large": large,
-                    "small": small
-                }
-                    
-                self.last_motors = motors
-                    
-                self.client.send_control({
-                    "motors": motors
-                })
-    
-            except Exception as e:
-                print("[UI] Control error:", e)
+            large = [max(-1, min(1, x)) for x in large]
+            small = [max(-1, min(1, x)) for x in small]
 
-            time.sleep(0.05)  # 20 Hz
+            motors = {
+                "large": large,
+                "small": small
+            }
+
+            self.last_motors = motors
+
+            self.client.send_control({
+                "motors": motors
+            })
+
+        except Exception as e:
+            print("[UI] Control error:", e)
             
     def poll_controller(self):
         try:

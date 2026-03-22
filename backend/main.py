@@ -352,7 +352,7 @@ def main():
     global RUNNING
     # Setup Arduino connection
     if RUNNING_ON_PI:
-        arduino_serial = ArduinoSerial(port="/dev/ttyACM0", baudrate=115200)
+        arduino_serial = ArduinoSerial(port="/dev/ttyACM1", baudrate=115200)
         try:
             arduino_serial.start()
         except Exception as e:

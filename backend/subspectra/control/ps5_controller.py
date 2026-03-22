@@ -1,9 +1,11 @@
 import pygame
+import threading
 
 class PS5Controller:
     def __init__(self):
         pygame.init()
         pygame.joystick.init()
+        self.lock = threading.Lock()
 
         self.axes = {
             "forward": 0.0,
@@ -38,30 +40,32 @@ class PS5Controller:
         if not self.joystick:
             return
 
-        # -------- AXES --------
-        self.axes["strafe"]   = self._deadzone(self.joystick.get_axis(0))
-        self.axes["vertical"] = -self._deadzone(self.joystick.get_axis(1))  # invert
-        self.axes["yaw"]      = self._deadzone(self.joystick.get_axis(2))
-        self.axes["forward"]  = -self._deadzone(self.joystick.get_axis(3))  # invert
+        with self.lock:
+            # -------- AXES --------
+            self.axes["strafe"]   = self._deadzone(self.joystick.get_axis(0))
+            self.axes["vertical"] = -self._deadzone(self.joystick.get_axis(1))  # invert
+            self.axes["yaw"]      = self._deadzone(self.joystick.get_axis(2))
+            self.axes["forward"]  = -self._deadzone(self.joystick.get_axis(3))  # invert
 
-        # -------- TRIGGERS (optional use) --------
-        self.axes["l2"] = self.joystick.get_axis(4)
-        self.axes["r2"] = self.joystick.get_axis(5)
+            # -------- TRIGGERS (optional use) --------
+            self.axes["l2"] = self.joystick.get_axis(4)
+            self.axes["r2"] = self.joystick.get_axis(5)
 
-        # -------- BUTTONS --------
-        self.buttons["cross"]    = self.joystick.get_button(0)
-        self.buttons["circle"]   = self.joystick.get_button(1)
-        self.buttons["square"]   = self.joystick.get_button(2)
-        self.buttons["triangle"] = self.joystick.get_button(3)
+            # -------- BUTTONS --------
+            self.buttons["cross"]    = self.joystick.get_button(0)
+            self.buttons["circle"]   = self.joystick.get_button(1)
+            self.buttons["square"]   = self.joystick.get_button(2)
+            self.buttons["triangle"] = self.joystick.get_button(3)
 
-        # -------- D-PAD (as buttons, NOT hat) --------
-        self.hat = (
-            self.joystick.get_button(14) - self.joystick.get_button(13),  # right - left
-            self.joystick.get_button(11) - self.joystick.get_button(12)   # up - down
-        )
+            # -------- D-PAD (as buttons, NOT hat) --------
+            self.hat = (
+                self.joystick.get_button(14) - self.joystick.get_button(13),  # right - left
+                self.joystick.get_button(11) - self.joystick.get_button(12)   # up - down
+            )
 
     def get_axes(self):
-        return self.axes.copy()
+        with self.lock:
+            return self.axes.copy()
 
     def _deadzone(self, value, threshold=0.05):
         return 0.0 if abs(value) < threshold else value
