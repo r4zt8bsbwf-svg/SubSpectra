@@ -105,10 +105,21 @@ class NetworkHandler:
                     line, buffer = buffer.split("\n", 1)
 
                     try:
-                        cmd = json.loads(line.strip())
+                        msg = json.loads(line.strip())
 
-                        if "motors" in cmd and self.arduino_serial:
-                            self.arduino_serial.send_command(cmd)
+                        # ---- NEW CONTROL HANDLING ----
+                        if msg.get("type") == "control":
+                            control_data = msg.get("data", {})
+
+                            # Send directly to Arduino
+                            if self.arduino_serial:
+                                self.arduino_serial.send_command(control_data)
+                                self.arduino_serial.flush_command()
+
+                        # ---- LEGACY SUPPORT (optional) ----
+                        elif "motors" in msg and self.arduino_serial:
+                            self.arduino_serial.send_command(msg)
+                            self.arduino_serial.flush_command()
 
                     except json.JSONDecodeError:
                         print("[Network] Bad JSON packet")
@@ -262,9 +273,9 @@ def control_loop(arduino_serial, telemetry_manager, control_system, controller):
         })
         depth = sim_depth
 
-        pilot_input = controller.get_axes()
-        button_events = controller.get_button_presses()
-        hat_events = controller.get_hat_presses()
+        pilot_input = {}
+        button_events = {}
+        hat_events = {}
         
         # Circle - Angle Hold
         if button_events["circle"]:
@@ -293,8 +304,6 @@ def control_loop(arduino_serial, telemetry_manager, control_system, controller):
             if hat_events["down"]:
                 control_system.target_pitch -= 2.0
                 print("Pitch target:", control_system.target_pitch)
-
-        motors = control_system.update(imu_data, depth, pilot_input)
         
         telemetry_manager.update_pi_sensors({
             "motors": motors
@@ -372,7 +381,7 @@ def main():
     control_system = ControlSystem()
     
     # Playstation Controller
-    controller = PS5Controller()
+    controller = None
 
     # Network
     network_handler = NetworkHandler(arduino_serial, telemetry_manager)
@@ -383,19 +392,10 @@ def main():
         target=telemetry_send_loop, args=(network_handler, telemetry_manager, camera), daemon=True
     )
     t_tel.start()
-    
-    # Start control loop
-    t_control = threading.Thread(
-        target=control_loop,
-        args=(arduino_serial, telemetry_manager, control_system, controller),
-        daemon=True
-    )
-    t_control.start()
 
     print("[Main] System running. Ctrl+C to exit.")
     try:
         while RUNNING:
-            controller.poll()
             time.sleep(0.01)
     except KeyboardInterrupt:
         print("[Main] Shutting down.")

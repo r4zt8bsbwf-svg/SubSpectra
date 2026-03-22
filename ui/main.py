@@ -8,15 +8,23 @@ from PySide6.QtWidgets import QVBoxLayout
 from PySide6.QtGui import QImage, QPixmap
 import cv2
 import time
+import sys
+import os
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BACKEND_PATH = os.path.join(BASE_DIR, "backend")
+
+if BACKEND_PATH not in sys.path:
+    sys.path.append(BACKEND_PATH)
 
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget
 )
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPainter, QColor, QFont
-#from subspectra.control.ps5_controller import PS5Controller
+from subspectra.control.ps5_controller import PS5Controller
 
-USE_LOCAL = False #True
+USE_LOCAL = True #False
 
 PI_IP = "127.0.0.1" if USE_LOCAL else "192.168.2.2"
 PI_PORT = 5055
@@ -251,11 +259,12 @@ class OrientationWidget(gl.GLViewWidget):
 # ---------------- Main Display Widget ---------------- #
 
 class DisplayWidget(QWidget):
-    def __init__(self, client, video_client):
+    def __init__(self, client, video_client, main_window):
         super().__init__()
         self.client = client
         self.video_client = video_client
         self.setMinimumSize(1280, 720)
+        self.main_window = main_window
 
         self.timer = QTimer()
         self.timer.timeout.connect(self.update_orientation)
@@ -303,194 +312,200 @@ class DisplayWidget(QWidget):
             
     def paintEvent(self, event):
         painter = QPainter(self)
+        try:
 
-        width = self.width()
-        height = self.height()
+            width = self.width()
+            height = self.height()
         
-        # ---- Camera Background (Black for now) ----
-        data = getattr(self, "cached_data", {})
+            # ---- Camera Background (Black for now) ----
+            data = getattr(self, "cached_data", {})
         
-        frame = self.video_client.get_frame()
+            frame = self.video_client.get_frame()
 
-        if frame is not None:
-            h, w, ch = frame.shape
-            bytes_per_line = ch * w
+            if frame is not None:
+                h, w, ch = frame.shape
+                bytes_per_line = ch * w
 
-            qimg = QImage(
-                frame.data,
-                w,
-                h,
-                bytes_per_line,
-                QImage.Format_BGR888
-            )
-
-            painter.drawImage(0, 0, qimg)
-
-        arduino = data.get("arduino", {})
-        timestamp = data.get("timestamp", 0)
-
-        # ---- Sensor Column (Top Left) ----
-        painter.setPen(QColor(0, 255, 0))
-        painter.setFont(QFont("Courier", 16))
-
-        y = 40
-        painter.drawText(20, y, "SubSpectra Sensors")
-        y += 30
-
-        # Ultrasonic
-        painter.drawText(20, y, f"Ultrasonic: {arduino.get('ultrasonic_cm', '--')} cm")
-        y += 25
-
-        # pH
-        painter.drawText(20, y, f"pH: {arduino.get('ph', '--')}")
-        y += 25
-
-        # TDS
-        painter.drawText(20, y, f"TDS: {arduino.get('tds', '--')} ppm")
-        y += 25
-
-        # Pressure
-        depth = data.get("pi", {}).get("depth_m", "--")
-        painter.drawText(20, y, f"Depth: {depth} m")
-        y += 25
-
-        # Temperature
-        arduino = data.get("arduino", {})
-        temp = arduino.get("temp_c", "--")
-        painter.drawText(20, y, f"Water Temp: {temp} °C")
-        y += 25
-
-        # ---- CPU Temp Placeholder ----
-        cpu_temp = data.get("pi", {}).get("cpu_temp", "--")
-        painter.drawText(20, y, f"CPU Temp: {cpu_temp} °C")
-        y += 25
-
-        # ---- Connection Status ----
-        painter.drawText(20, y, f"Pi Connected: {self.client.connected}")
-        y += 25
-        
-        mode = "LIVE" if self.client.connected else "SIM"
-        painter.drawText(20, y, f"Mode: {mode}")
-        y += 25
-
-        # ---- Motor Visualization (Bottom Right) ----
-
-        pi_data = data.get("pi", {})
-        motors = pi_data.get("motors", {})
-
-        large = motors.get("large", [0,0,0,0])
-        small = motors.get("small", [0,0,0,0])
-
-        motor_area_width = 260
-        motor_area_height = 380
-
-        area_x = width - motor_area_width - 40
-        area_y = height - motor_area_height - 40
-
-        painter.setPen(QColor(0,255,0))
-        painter.drawRect(area_x, area_y, motor_area_width, motor_area_height)
-        painter.drawText(area_x + 10, area_y - 10, "Motors")
-
-        # ---- Small motors (outer 4 corners) ----
-        small_bar_w = 18
-        small_bar_h = 80
-
-        small_positions = [
-            (area_x + 10, area_y + 10),                                  # FL
-            (area_x + motor_area_width - 30, area_y + 10),               # FR
-            (area_x + 10, area_y + motor_area_height - 90),              # RL
-            (area_x + motor_area_width - 30, area_y + motor_area_height - 90) # RR
-        ]
-
-        for i, (mx, my) in enumerate(small_positions):
-            val = small[i]
-
-            center_y = my + small_bar_h // 2
-            painter.drawRect(mx, my, small_bar_w, small_bar_h)
-
-            max_fill = small_bar_h // 2
-            fill = int(val * max_fill)
-
-            if fill >= 0:
-                painter.fillRect(
-                    mx,
-                    center_y - fill,
-                    small_bar_w,
-                    fill,
-                    QColor(0,255,0)
+                qimg = QImage(
+                    frame.data,
+                    w,
+                    h,
+                    bytes_per_line,
+                    QImage.Format_BGR888
                 )
+
+                painter.drawImage(0, 0, qimg)
+            
+            arduino = data.get("arduino", {}) if self.client.connected else {}
+
+            # ---- Sensor Column (Top Left) ----
+            painter.setPen(QColor(0, 255, 0))
+            painter.setFont(QFont("Courier", 16))
+
+            y = 40
+            painter.drawText(20, y, "SubSpectra Sensors")
+            y += 30
+
+            # Ultrasonic
+            painter.drawText(20, y, f"Ultrasonic: {arduino.get('ultrasonic_cm', '--')} cm")
+            y += 25
+
+            # pH
+            painter.drawText(20, y, f"pH: {arduino.get('ph', '--')}")
+            y += 25
+
+            # TDS
+            painter.drawText(20, y, f"TDS: {arduino.get('tds', '--')} ppm")
+            y += 25
+
+            # Pressure
+            depth = data.get("pi", {}).get("depth_m", "--")
+            painter.drawText(20, y, f"Depth: {depth} m")
+            y += 25
+
+            # Temperature
+            temp = arduino.get("temp_c", "--")
+            painter.drawText(20, y, f"Water Temp: {temp} °C")
+            y += 25
+
+            # ---- CPU Temp Placeholder ----
+            cpu_temp = data.get("pi", {}).get("cpu_temp", "--")
+            painter.drawText(20, y, f"CPU Temp: {cpu_temp} °C")
+            y += 25
+
+            # ---- Connection Status ----
+            painter.drawText(20, y, f"Pi Connected: {self.client.connected}")
+            y += 25
+        
+            mode = "LIVE" if self.client.connected else "SIM"
+            painter.drawText(20, y, f"Mode: {mode}")
+            y += 25
+
+            # ---- Motor Visualization (Bottom Right) ----
+            if self.client.connected:
+                motors = arduino.get("motors", {})
             else:
-                painter.fillRect(
-                    mx,
-                    center_y,
-                    small_bar_w,
-                    -fill,
-                    QColor(255,0,0)
-                )
+                motors = getattr(self.main_window, "last_motors", {
+                    "large": [0,0,0,0],
+                    "small": [0,0,0,0]
+                })
 
-        # ---- Large motors (inner rectangle) ----
-        large_bar_w = 24
-        large_bar_h = 130
+            large = motors.get("large", [0,0,0,0])
+            small = motors.get("small", [0,0,0,0])
 
-        inner_left_x  = area_x + 60
-        inner_right_x = area_x + motor_area_width - 90
-        front_y = area_y + 50
-        rear_y  = area_y + motor_area_height - 180
+            motor_area_width = 260
+            motor_area_height = 380
 
-        large_positions = [
-            (inner_left_x,  front_y),   # Front Left
-            (inner_right_x, front_y),   # Front Right
-            (inner_left_x,  rear_y),    # Rear Left
-            (inner_right_x, rear_y)     # Rear Right
-        ]
+            area_x = width - motor_area_width - 40
+            area_y = height - motor_area_height - 40
 
-        for i, (mx, my) in enumerate(large_positions):
-            val = large[i]
+            painter.setPen(QColor(0,255,0))
+            painter.drawRect(area_x, area_y, motor_area_width, motor_area_height)
+            painter.drawText(area_x + 10, area_y - 10, "Motors")
 
-            painter.save()
-            
-            cx = mx + large_bar_w/2
-            cy = my + large_bar_h/2
-            
-            painter.translate(cx, cy)
+            # ---- Small motors (outer 4 corners) ----
+            small_bar_w = 18
+            small_bar_h = 80
 
-            # Angle front motors inward 30°
-            if i == 0:  # Front Left
-                painter.rotate(30)
-            elif i == 1:
-                painter.rotate(-30)
-                
-            elif i == 2:
-                painter.rotate(-30)
-            elif i == 3:
-                painter.rotate(30)
-                
-            painter.translate(-cx, -cy)
-            
-            center_y = my + large_bar_h // 2
-            painter.drawRect(mx, my, large_bar_w, large_bar_h)
-            
-            max_fill = large_bar_h // 2
-            fill = int(val * max_fill)
-            
-            if fill >= 0:
-                painter.fillRect(
-                    mx,
-                    center_y,
-                    large_bar_w,
-                    -fill,
-                    QColor(255,0,0)
-                )
-            else:
-                painter.fillRect(
-                    mx,
-                    center_y,
-                    large_bar_w,
-                    -fill,
-                    QColor(255,0,0)
+            small_positions = [
+                (area_x + 10, area_y + 10),                                  # FL
+                (area_x + motor_area_width - 30, area_y + 10),               # FR
+                (area_x + 10, area_y + motor_area_height - 90),              # RL
+                (area_x + motor_area_width - 30, area_y + motor_area_height - 90) # RR
+            ]
+
+            for i, (mx, my) in enumerate(small_positions):
+                val = small[i]
+
+                center_y = my + small_bar_h // 2
+                painter.drawRect(mx, my, small_bar_w, small_bar_h)
+
+                max_fill = small_bar_h // 2
+                fill = int(val * max_fill)
+
+                if fill >= 0:
+                    painter.fillRect(
+                        mx,
+                        center_y - fill,
+                        small_bar_w,
+                        fill,
+                        QColor(0,255,0)
                     )
+                else:
+                    painter.fillRect(
+                        mx,
+                        center_y,
+                        small_bar_w,
+                        -fill,
+                        QColor(255,0,0)
+                    )
+
+            # ---- Large motors (inner rectangle) ----
+            large_bar_w = 24
+            large_bar_h = 130
+
+            inner_left_x  = area_x + 60
+            inner_right_x = area_x + motor_area_width - 90
+            front_y = area_y + 50
+            rear_y  = area_y + motor_area_height - 180
+
+            large_positions = [
+                (inner_left_x,  front_y),   # Front Left
+                (inner_right_x, front_y),   # Front Right
+                (inner_left_x,  rear_y),    # Rear Left
+                (inner_right_x, rear_y)     # Rear Right
+            ]
+
+            for i, (mx, my) in enumerate(large_positions):
+                val = large[i]
+
+                painter.save()
             
-            painter.restore()
+                cx = mx + large_bar_w/2
+                cy = my + large_bar_h/2
+            
+                painter.translate(cx, cy)
+
+                # Angle front motors inward 30°
+                if i == 0:  # Front Left
+                    painter.rotate(30)
+                elif i == 1:
+                    painter.rotate(-30)
+                
+                elif i == 2:
+                    painter.rotate(-30)
+                elif i == 3:
+                    painter.rotate(30)
+                
+                painter.translate(-cx, -cy)
+            
+                center_y = my + large_bar_h // 2
+                painter.drawRect(mx, my, large_bar_w, large_bar_h)
+            
+                max_fill = large_bar_h // 2
+                fill = int(val * max_fill)
+            
+                if fill >= 0:
+                    painter.fillRect(
+                        mx,
+                        center_y,
+                        large_bar_w,
+                        -fill,
+                        QColor(255,0,0)
+                    )
+                else:
+                    painter.fillRect(
+                        mx,
+                        center_y,
+                        large_bar_w,
+                        -fill,
+                        QColor(255,0,0)
+                        )
+            
+                painter.restore()
+            
+        finally:
+            painter.end()
 
 # ---------------- Main Window ---------------- #
 
@@ -505,8 +520,13 @@ class MainWindow(QMainWindow):
 
         self.client = PiClient()
         self.video_client = VideoClient()
-
-        self.display = DisplayWidget(self.client, self.video_client)
+        
+        self.last_motors = {
+            "large": [0,0,0,0],
+            "small": [0,0,0,0]
+        }
+        
+        self.display = DisplayWidget(self.client, self.video_client, self)
         self.setCentralWidget(self.display)
 
         self.orientation = OrientationWidget("SubSpectra_v3.stl")
@@ -518,8 +538,11 @@ class MainWindow(QMainWindow):
         self.connect_timer = QTimer()
         self.connect_timer.timeout.connect(self.try_connect)
         self.connect_timer.start(2000)
+        self.controller_timer = QTimer()
+        self.controller_timer.timeout.connect(self.poll_controller)
+        self.controller_timer.start(20)  # 50 Hz
         
-       # self.controller = PS5Controller()
+        self.controller = PS5Controller()
         
         self.control_thread = threading.Thread(
             target=self.control_loop,
@@ -538,51 +561,57 @@ class MainWindow(QMainWindow):
         print("[UI] Controller loop started")
     
         while True:
-            if self.client.connected:
-                try:
-                    self.controller.poll()
+            try:
+                # ---- GET INPUTS ----
+                axes = self.controller.get_axes()
 
-                    # ---- GET INPUTS ----
-                    inputs = self.controller.get_inputs()
+                # ---- MAP TO MOTORS (simple version for now) ----
+                # You can refine this later
+                forward = axes.get("forward", 0)
+                turn = axes.get("yaw", 0)
+                vertical = axes.get("vertical", 0)
 
-                    # ---- MAP TO MOTORS (simple version for now) ----
-                    # You can refine this later
-                    forward = inputs.get("left_y", 0)
-                    turn = inputs.get("right_x", 0)
-                    vertical = inputs.get("right_y", 0)
+                large = [
+                    forward + turn,
+                    forward - turn,
+                    forward + turn,
+                    forward - turn
+                ]
 
-                    large = [
-                        forward + turn,
-                        forward - turn,
-                        forward + turn,
-                        forward - turn
-                    ]
+                small = [
+                    vertical,
+                    vertical,
+                    vertical,
+                    vertical
+                ]
 
-                    small = [
-                        vertical,
-                        vertical,
-                        vertical,
-                        vertical
-                    ]
+                # clamp
+                large = [max(-1, min(1, x)) for x in large]
+                small = [max(-1, min(1, x)) for x in small]
 
-                    # clamp
-                    large = [max(-1, min(1, x)) for x in large]
-                    small = [max(-1, min(1, x)) for x in small]
-
-                    # ---- SEND ----
-                    self.client.send_control({
-                        "motors": {
-                            "large": large,
-                            "small": small
-                        }
+                # ---- SEND ----
+                motors = {
+                    "large": large,
+                    "small": small
+                }
+                    
+                self.last_motors = motors
+                    
+                self.client.send_control({
+                    "motors": motors
                 })
     
-                except Exception as e:
-                    print("[UI] Control error:", e)
+            except Exception as e:
+                print("[UI] Control error:", e)
 
             time.sleep(0.05)  # 20 Hz
-
-
+            
+    def poll_controller(self):
+        try:
+            self.controller.poll()
+        except Exception as e:
+            print("[UI] Controller poll error:", e)
+    
 # ---------------- Entry ---------------- #
 
 if __name__ == "__main__":

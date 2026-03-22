@@ -33,24 +33,32 @@ class PS5Controller:
             print("[Controller] No controller detected")
 
     def poll(self):
-        # MUST be called from main thread on macOS
         pygame.event.pump()
 
         if not self.joystick:
             return
 
+        # -------- AXES --------
         self.axes["strafe"]   = self._deadzone(self.joystick.get_axis(0))
-        self.axes["vertical"] = -self._deadzone(self.joystick.get_axis(1))
+        self.axes["vertical"] = -self._deadzone(self.joystick.get_axis(1))  # invert
         self.axes["yaw"]      = self._deadzone(self.joystick.get_axis(2))
-        self.axes["forward"]  = -self._deadzone(self.joystick.get_axis(3))
-        # Buttons
-        self.buttons["cross"] = self.joystick.get_button(0)
-        self.buttons["circle"] = self.joystick.get_button(1)
-        self.buttons["square"] = self.joystick.get_button(2)
+        self.axes["forward"]  = -self._deadzone(self.joystick.get_axis(3))  # invert
+
+        # -------- TRIGGERS (optional use) --------
+        self.axes["l2"] = self.joystick.get_axis(4)
+        self.axes["r2"] = self.joystick.get_axis(5)
+
+        # -------- BUTTONS --------
+        self.buttons["cross"]    = self.joystick.get_button(0)
+        self.buttons["circle"]   = self.joystick.get_button(1)
+        self.buttons["square"]   = self.joystick.get_button(2)
         self.buttons["triangle"] = self.joystick.get_button(3)
-        # D-pad
-        if self.joystick.get_numhats() > 0:
-            self.hat = self.joystick.get_hat (0)
+
+        # -------- D-PAD (as buttons, NOT hat) --------
+        self.hat = (
+            self.joystick.get_button(14) - self.joystick.get_button(13),  # right - left
+            self.joystick.get_button(11) - self.joystick.get_button(12)   # up - down
+        )
 
     def get_axes(self):
         return self.axes.copy()
