@@ -18,7 +18,9 @@ class PS5Controller:
             "cross": False,
             "circle": False,
             "triangle": False,
-            "square": False
+            "square": False,
+            "l1": False,
+            "r1": False
         }
 
         self.last_buttons = self.buttons.copy()
@@ -56,6 +58,8 @@ class PS5Controller:
             self.buttons["circle"]   = self.joystick.get_button(1)
             self.buttons["square"]   = self.joystick.get_button(2)
             self.buttons["triangle"] = self.joystick.get_button(3)
+            self.buttons["l1"] = self.joystick.get_button(9)
+            self.buttons["r1"] = self.joystick.get_button(10)
 
             # -------- D-PAD (as buttons, NOT hat) --------
             self.hat = (
@@ -71,11 +75,12 @@ class PS5Controller:
         return 0.0 if abs(value) < threshold else value
         
     def get_button_presses(self):
-        presses = {}
-        for k in self.buttons:
-            presses[k] = self.buttons[k] and not self.last_buttons[k]
-        self.last_buttons = self.buttons.copy()
-        return presses
+        with self.lock:
+            presses = {}
+            for k in self.buttons:
+                presses[k] = self.buttons[k] and not self.last_buttons[k]
+            self.last_buttons = self.buttons.copy()
+            return presses
 
     def get_hat_presses(self):
         presses = {

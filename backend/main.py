@@ -54,8 +54,15 @@ class NetworkHandler:
         """Accept connections."""
         self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-
-        self.server_socket.bind((HOST, PORT))
+        
+        while True:
+            try:
+                self.server_socket.bind((HOST, PORT))
+                break
+            except OSError:
+                print("[Network] Port in use, retring in 1s...")
+                time.sleep(1)
+        
         self.server_socket.listen(1)
         self.server_socket.settimeout(1.0)
 
@@ -100,10 +107,8 @@ class NetworkHandler:
 
                 try:
                     data = conn.recv(4096)
-
                     if not data:
                         raise ConnectionError("Client disconnected")
-
                 except socket.timeout:
                     continue
 
@@ -115,18 +120,20 @@ class NetworkHandler:
                     try:
                         msg = json.loads(line.strip())
 
-                        # ---- NEW CONTROL HANDLING ----
                         if msg.get("type") == "control":
                             with self.lock:
                                 self.latest_command = msg.get("data", {})
 
-                        # ---- LEGACY SUPPORT (optional) ----
                         elif "motors" in msg and self.arduino_serial:
                             self.arduino_serial.send_command(msg)
                             self.arduino_serial.flush_command()
 
                     except json.JSONDecodeError:
                         print("[Network] Bad JSON packet")
+
+            except Exception as e:
+                print(f"[Network] Client loop error: {e}")
+                break
 
     def send_telemetry(self, pkt_json):
         """Send telemetry JSON to connected client if any."""
@@ -174,8 +181,15 @@ class VideoServer:
     def _server_loop(self):
         self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-
-        self.server_socket.bind((HOST, VIDEO_PORT))
+        
+        while True:
+            try:
+                self.server_socket.bind((HOST, VIDEO_PORT))
+                break
+            except OSError:
+                print("[Video] Port in use, retrying...")
+                time.sleep(1)
+                
         self.server_socket.listen(1)
         self.server_socket.settimeout(1.0)
 
