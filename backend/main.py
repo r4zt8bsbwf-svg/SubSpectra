@@ -392,7 +392,7 @@ def main():
         port = find_arduino_port()
         
         if port:
-            print(f[Arduino] Found on {port}")
+            print(f"[Arduino] Found on {port}")
             arduino_serial = RduinoSerial(port=port, baudrate=115200)
             
         try:
