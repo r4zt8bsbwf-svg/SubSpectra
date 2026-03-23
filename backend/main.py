@@ -5,6 +5,7 @@ import json
 import platform
 import base64
 import cv2
+import glob
 
 from subspectra.control.arduino import ArduinoSerial
 from subspectra.sensors.telemetry import TelemetryManager
@@ -60,7 +61,7 @@ class NetworkHandler:
                 self.server_socket.bind((HOST, PORT))
                 break
             except OSError:
-                print("[Network] Port in use, retring in 1s...")
+                print("[Network] Port in use, retrying in 1s...")
                 time.sleep(1)
         
         self.server_socket.listen(1)
@@ -162,6 +163,10 @@ class NetworkHandler:
                 self.server_socket.close()
             except:
                 pass
+                
+def find_arduino_port():
+    ports = glob.glob('/dev/ttyACM*') + glob.glob('/dev/ttyUSB*')
+    return ports[0] if ports else None
 
 class VideoServer:
     """
@@ -260,7 +265,7 @@ class VideoServer:
                 self.server_socket.close()
             except:
                 pass
-
+                
 def control_loop(network_handler, telemetry_manager, control_system, arduino_serial):
     interval = 0.02  # 50 Hz
 
@@ -384,11 +389,19 @@ def main():
     global RUNNING
     # Setup Arduino connection
     if RUNNING_ON_PI:
-        arduino_serial = ArduinoSerial(port="/dev/ttyACM1", baudrate=115200)
+        port = find_arduino_port()
+        
+        if port:
+            print(f[Arduino] Found on {port}")
+            arduino_serial = RduinoSerial(port=port, baudrate=115200)
+            
         try:
             arduino_serial.start()
         except Exception as e:
-            print(f"[Dev] Arduino failed: {e}")
+            print(f"[Arduino] Failed to start: {e}")
+            arduino_serial = None
+        else:
+            print("[Arduino] No device found")
             arduino_serial = None
     else:
         print("[Dev] Running in simulation mode (Mac)")
