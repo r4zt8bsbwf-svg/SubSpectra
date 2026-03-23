@@ -395,11 +395,11 @@ def main():
             print(f"[Arduino] Found on {port}")
             arduino_serial = ArduinoSerial(port=port, baudrate=115200)
             
-        try:
-            arduino_serial.start()
-        except Exception as e:
-            print(f"[Arduino] Failed to start: {e}")
-            arduino_serial = None
+            try:
+                arduino_serial.start()
+            except Exception as e:
+                print(f"[Arduino] Failed to start: {e}")
+                arduino_serial = None
         else:
             print("[Arduino] No device found")
             arduino_serial = None
