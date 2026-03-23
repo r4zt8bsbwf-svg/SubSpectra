@@ -42,11 +42,16 @@ class PiClient:
 
     def connect(self):
         print("Connecting to Pi...")
+            
+        if self.sock:
+            try:
+                self.sock.close()
+            except:
+                pass
 
         try:
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             self.sock.settimeout(1.0)
-            
             self.sock.connect((PI_IP, PI_PORT))
 
             # Once connected, remove timeout for normal operation
@@ -64,21 +69,21 @@ class PiClient:
     def receive_loop(self):
         print("Receive thread started")
         buffer = ""
-        self.sock.settimeout(0.5)
+        self.sock.settimeout(1.0)
 
         while self.connected:
             try:
                 chunk = self.sock.recv(4096)
+
                 if not chunk:
-                    self.connected = False
-                    break
+                    raise ConnectionError("Backend disconnected")
 
                 buffer += chunk.decode()
 
-                # Process full lines only
                 while "\n" in buffer:
                     line, buffer = buffer.split("\n", 1)
                     line = line.strip()
+
                     if not line:
                         continue
 
@@ -86,14 +91,16 @@ class PiClient:
                         pkt = json.loads(line)
                         with self.lock:
                             self.latest_data = pkt
-                    except json.JSONDecodeError:
-                        # Ignore partial/bad packet
+                    except:
                         pass
 
             except socket.timeout:
                 continue
-            except Exception:
+
+            except Exception as e:
+                print("[UI] Backend disconnected:", e)
                 self.connected = False
+                self.latest_data = {}
                 break
             
     def get_latest(self):
@@ -115,6 +122,10 @@ class PiClient:
         except Exception as e:
             print("Control send failed:", e)
             self.connected = False
+            try:
+                self.sock.close()
+            except:
+                pass
             
 class VideoClient:
     def __init__(self):
@@ -128,45 +139,59 @@ class VideoClient:
             print("Connecting to video stream...")
 
         try:
+            if self.sock:
+                try:
+                    self.sock.close()
+                except:
+                    pass
+                    
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.sock.settimeout(1.0)
             self.sock.connect((PI_IP, VIDEO_PORT))
 
             self.connected = True
             threading.Thread(target=self.receive_loop, daemon=True).start()
+            self.latest_frame = None
 
         except Exception as e:
-            if self.connected:
-                print("Video connection failed:", e)
+            print("[UI] Video connection failed:", e)
             self.connected = False
 
     def receive_loop(self):
         buffer = b""
+        self.sock.settimeout(1.0)
 
         while self.connected:
             try:
-                # Receive frame size
-                while len(buffer) < 4:
-                    buffer += self.sock.recv(4096)
+                chunk = self.sock.recv(4096)
 
-                size = int.from_bytes(buffer[:4], byteorder="big")
-                buffer = buffer[4:]
+                if not chunk:
+                    raise ConnectionError("Video disconnected")
 
-                # Receive full frame
-                while len(buffer) < size:
-                    buffer += self.sock.recv(4096)
+                buffer += chunk
+                while len(buffer) >= 4:
+                    size = int.from_bytes(buffer[:4], byteorder="big")
 
-                frame_data = buffer[:size]
-                buffer = buffer[size:]
+                    if len(buffer) < 4 + size:
+                        break
 
-                np_arr = np.frombuffer(frame_data, np.uint8)
-                frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+                    frame_data = buffer[4:4+size]
+                    buffer = buffer[4+size:]
 
-                if frame is not None:
-                    with self.lock:
-                        self.latest_frame = frame
+                    np_arr = np.frombuffer(frame_data, np.uint8)
+                    frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
 
-            except Exception:
+                    if frame is not None:
+                        with self.lock:
+                            self.latest_frame = frame
+
+            except socket.timeout:
+                continue
+
+            except Exception as e:
+                print("[UI] Video disconnected:", e)
                 self.connected = False
+                self.latest_frame = None
                 break
 
     def get_frame(self):
@@ -268,7 +293,7 @@ class DisplayWidget(QWidget):
 
         self.timer = QTimer()
         self.timer.timeout.connect(self.update_orientation)
-        self.timer.start(40)
+        self.timer.start(30)
         
         self.sim_roll = 0
         self.sim_pitch = 0
@@ -334,7 +359,34 @@ class DisplayWidget(QWidget):
                     QImage.Format_BGR888
                 )
 
-                painter.drawImage(0, 0, qimg)
+                scaled = qimg.scaled(
+                    width,
+                    height,
+                    Qt.KeepAspectRatioByExpanding,
+                    Qt.SmoothTransformation
+                )
+
+                x = (scaled.width() - width) // 2
+                y = (scaled.height() - height) // 2
+
+                painter.drawImage(0, 0, scaled, x, y, width, height)
+
+            else:
+                # ---- BLACK BACKGROUND ----
+                painter.fillRect(0, 0, width, height, QColor(0, 0, 0))
+
+                # ---- RECONNECT MESSAGE ----
+                dots = int(time.time() * 2) % 4  # cycles 0–3
+                msg = "Attempting to Reconnect" + "." * dots
+
+                painter.setPen(QColor(0, 255, 0))
+                painter.setFont(QFont("Courier", 24))
+
+                painter.drawText(
+                    0, 0, width, height,
+                    Qt.AlignCenter,
+                    msg
+                )
             
             arduino = data.get("arduino", {}) if self.client.connected else {}
 
@@ -382,13 +434,10 @@ class DisplayWidget(QWidget):
             y += 25
 
             # ---- Motor Visualization (Bottom Right) ----
-            if self.client.connected:
-                motors = arduino.get("motors", {})
-            else:
-                motors = getattr(self.main_window, "last_motors", {
-                    "large": [0,0,0,0],
-                    "small": [0,0,0,0]
-                })
+            motors = arduino.get("motors")
+            
+            if not motors or "large" not in motors:
+                motors = self.main_window.last_motors
 
             large = motors.get("large", [0,0,0,0])
             small = motors.get("small", [0,0,0,0])
@@ -538,25 +587,28 @@ class MainWindow(QMainWindow):
         self.connect_timer = QTimer()
         self.connect_timer.timeout.connect(self.try_connect)
         self.connect_timer.start(2000)
-        self.controller_timer = QTimer()
-        self.controller_timer.timeout.connect(self.poll_controller)
-        self.controller_timer.start(50)  # 20 Hz
         
         self.controller = PS5Controller()
+        
+        self.controller_timer = QTimer()
+        self.controller_timer.timeout.connect(self.poll_controller)
+        self.controller_timer.start(20)  # 50 Hz
+        
+        self.control_timer = QTimer()
+        self.control_timer.timeout.connect(self.control_loop)
+        self.control_timer.start(20)  # 50 Hz
 
     def try_connect(self):
         if not self.client.connected:
             self.client.connect()
 
-        if self.camera_available and not self.video_client.connected:
+        if self.client.connected and not self.video_client.connected:
             self.video_client.connect()
             
     def control_loop(self):
         try:
             axes = self.controller.get_axes()
-
-            # DEBUG (add this temporarily)
-            print("AXES:", axes)
+            buttons = self.controller.get_button_presses()
 
             forward = axes.get("forward", 0)
             turn = axes.get("yaw", 0)

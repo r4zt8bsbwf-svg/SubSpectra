@@ -44,6 +44,7 @@ class NetworkHandler:
         self.client_addr = None
         self.server_socket = None
         self.lock = threading.Lock()  # to protect client_conn and send
+        self.latest_command = {}
 
     def start(self):
         t = threading.Thread(target=self._server_loop, daemon=True)
@@ -95,9 +96,16 @@ class NetworkHandler:
 
         while RUNNING:
             try:
-                data = conn.recv(4096)
-                if not data:
-                    break
+                conn.settimeout(1.0)
+
+                try:
+                    data = conn.recv(4096)
+
+                    if not data:
+                        raise ConnectionError("Client disconnected")
+
+                except socket.timeout:
+                    continue
 
                 buffer += data.decode("utf-8")
 
@@ -109,12 +117,8 @@ class NetworkHandler:
 
                         # ---- NEW CONTROL HANDLING ----
                         if msg.get("type") == "control":
-                            control_data = msg.get("data", {})
-
-                            # Send directly to Arduino
-                            if self.arduino_serial:
-                                self.arduino_serial.send_command(control_data)
-                                self.arduino_serial.flush_command()
+                            with self.lock:
+                                self.latest_command = msg.get("data", {})
 
                         # ---- LEGACY SUPPORT (optional) ----
                         elif "motors" in msg and self.arduino_serial:
@@ -123,9 +127,6 @@ class NetworkHandler:
 
                     except json.JSONDecodeError:
                         print("[Network] Bad JSON packet")
-
-            except socket.timeout:
-                pass
 
     def send_telemetry(self, pkt_json):
         """Send telemetry JSON to connected client if any."""
@@ -198,6 +199,8 @@ class VideoServer:
                 print(f"[Video] Stream error: {e}")
             finally:
                 print("[Video] Client disconnected")
+                if self.camera:
+                    self.camera.frame = None
                 
                 try:
                     conn.close()
@@ -208,8 +211,8 @@ class VideoServer:
                     self.client_conn = None
 
     def _video_loop(self, conn):
+        conn.settimeout(1.0)
         while RUNNING:
-            conn.settimeout(1.0)
             frame = self.camera.get_frame()
 
             if frame is None:
@@ -224,7 +227,8 @@ class VideoServer:
                 
                 try:
                     conn.sendall(size + data)
-                except:
+                except Exception as e:
+                    print("[Video] Send failed:", e)
                     break
 
             except Exception:
@@ -243,6 +247,113 @@ class VideoServer:
             except:
                 pass
 
+def control_loop(network_handler, telemetry_manager, control_system, arduino_serial):
+    interval = 0.02  # 50 Hz
+
+    while RUNNING:
+        with network_handler.lock:
+            cmd = dict(network_handler.latest_command)
+
+        motors = cmd.get("motors", {
+            "large": [0,0,0,0],
+            "small": [0,0,0,0]
+        })
+
+        actions = cmd.get("actions", {})
+        
+        if not cmd:
+            motors = {
+                "large": [0,0,0,0],
+                "small": [0,0,0,0]
+            }
+
+        # ---------------- ACTION HANDLING ----------------
+
+        # ---------------- ACTION HANDLING ----------------
+
+        control_state = {
+            "angle_hold": control_system.angle_hold_enabled,
+            "stabilize": control_system.stabilize_enabled
+        }
+
+        # Angle Hold Toggle
+        if actions.get("angle_hold_toggle"):
+            if not getattr(control_system, "_angle_hold_pressed", False):
+                control_system.angle_hold_enabled = not control_system.angle_hold_enabled
+            control_system._angle_hold_pressed = True
+        else:
+            control_system._angle_hold_pressed = False
+
+        # Stabilize Toggle
+        if actions.get("stabilize_toggle"):
+            if not getattr(control_system, "_stabilize_pressed", False):
+                control_system.stabilize_enabled = not control_system.stabilize_enabled
+            control_system._stabilize_pressed = True
+        else:
+            control_system._stabilize_pressed = False
+
+        # IMU Reset
+        if actions.get("imu_reset"):
+            if not getattr(control_system, "_imu_reset_pressed", False):
+                control_system.target_roll = 0
+                control_system.target_pitch = 0
+                control_system.roll_pid.reset()
+                control_system.pitch_pid.reset()
+            control_system._imu_reset_pressed = True
+        else:
+            control_system._imu_reset_pressed = False
+
+        # Update state AFTER changes
+        control_state["angle_hold"] = control_system.angle_hold_enabled
+        control_state["stabilize"] = control_system.stabilize_enabled
+
+        telemetry_manager.update_pi_sensors({
+            "control": control_state
+        })
+            
+
+        # ---------------- SENSOR DATA ----------------
+
+        pi_data = telemetry_manager.pi_sensor_data
+        orientation = pi_data.get("orientation", {})
+
+        roll = orientation.get("roll", 0)
+        pitch = orientation.get("pitch", 0)
+
+        # ---------------- PID (example) ----------------
+
+        if control_system.angle_hold_enabled:
+            roll_correction = control_system.roll_pid.compute(
+                control_system.target_roll, roll
+            )
+            pitch_correction = control_system.pitch_pid.compute(
+                control_system.target_pitch, pitch
+            )
+
+            # Apply to vertical motors (example mapping)
+            motors["small"][0] += pitch_correction
+            motors["small"][1] += pitch_correction
+            motors["small"][2] -= pitch_correction
+            motors["small"][3] -= pitch_correction
+
+        # ---------------- CLAMP ----------------
+
+        motors["large"] = [max(-1, min(1, x)) for x in motors["large"]]
+        motors["small"] = [max(-1, min(1, x)) for x in motors["small"]]
+
+        # ---------------- SEND TO ARDUINO ----------------
+
+        if arduino_serial:
+            arduino_serial.send_command({"motors": motors})
+            arduino_serial.flush_command()
+
+        # ---------------- FEEDBACK TO UI ----------------
+
+        telemetry_manager.update_pi_sensors({
+            "motors": motors
+        })
+
+        time.sleep(interval)
 
 def telemetry_send_loop(network_handler, telemetry_manager, camera):
     """
@@ -255,99 +366,6 @@ def telemetry_send_loop(network_handler, telemetry_manager, camera):
         network_handler.send_telemetry(pkt_json)
         time.sleep(interval)
         
-        
-def control_loop(arduino_serial, telemetry_manager, control_system, controller):
-    interval = 0.02
-    next_time = time.time()
-    next_time += time.time()  # 50 Hz control rate
-    
-    sim_roll = 15.0   # start tilted 15 degrees
-    sim_pitch = -10.0
-    sim_depth = 0.0
-
-    while RUNNING:
-        pi_data = telemetry_manager.pi_sensor_data
-        imu_data = pi_data.get("orientation", {
-            "roll": sim_roll,
-            "pitch": sim_pitch
-        })
-        depth = sim_depth
-
-        pilot_input = {}
-        button_events = {}
-        hat_events = {}
-        
-        # Circle - Angle Hold
-        if button_events["circle"]:
-            control_system.angle_hold_enabled = not control_system.angle_hold_enabled
-            print("Angle hold:", control_system.angle_hold_enabled)
-            
-        # X - Vertical Stablize
-        if button_events["cross"]:
-            control_system.stabilize_enabled = not control_system.stabilize_enabled
-            print("Stabilize:", control_system.stabilize_enabled)
-        
-        # Triangle - IMU Reset
-        if button_events["triangle"]:
-            control_system.target_roll = 0.0
-            control_system.target_pitch = 0.0
-            control_system.roll_pid.reset()
-            control_system.pitch_pid.reset()
-            print("IMU targets reset")
-            
-        # If Angle Hold - Angle Adjust
-        if control_system.angle_hold_enabled:
-            if hat_events["up"]:
-                control_system.target_pitch += 2.0
-                print("Pitch target:", control_system.target_pitch)
-
-            if hat_events["down"]:
-                control_system.target_pitch -= 2.0
-                print("Pitch target:", control_system.target_pitch)
-        
-        telemetry_manager.update_pi_sensors({
-            "motors": motors
-        })
-        
-        small = motors["small"]
-
-        # crude physics model:
-        # front motors affect pitch
-        # left/right motors affect roll
-
-        pitch_effect = (small[0] + small[1] - small[2] - small[3]) * 2.0
-        roll_effect  = (small[1] + small[3] - small[0] - small[2]) * 2.0
-        depth_effect = sum(small) * 0.5
-
-        sim_pitch += pitch_effect * 0.02
-        sim_roll  += roll_effect * 0.02
-        sim_depth += depth_effect * 0.02
-
-        # natural damping
-        sim_pitch *= 0.98
-        sim_roll  *= 0.98
-        
-        if not RUNNING_ON_PI:
-            telemetry_manager.update_pi_sensors({
-                "orientation": {
-                    "roll": sim_roll,
-                    "pitch": sim_pitch,
-                    "yaw": 0.0
-                }
-            })
-
-        if arduino_serial:
-            arduino_serial.send_command({
-                "motors": motors
-            })
-            arduino_serial.flush_command()
-
-        next_time += interval
-        sleep_time = next_time - time.time()
-        if sleep_time > 0:
-            time.sleep(sleep_time)
-
-
 def main():
     global RUNNING
     # Setup Arduino connection
@@ -371,21 +389,29 @@ def main():
         
         video_server = VideoServer(camera)
         video_server.start()
+        
+    # Playstation Controller
+    controller = None
 
     # Telemetry manager
     telemetry_manager = TelemetryManager(arduino_serial, camera)
     if RUNNING_ON_PI:
         telemetry_manager.start_sensor_thread()
-    
-    # Control manager
+        
+    # Control system
     control_system = ControlSystem()
-    
-    # Playstation Controller
-    controller = None
 
     # Network
     network_handler = NetworkHandler(arduino_serial, telemetry_manager)
     network_handler.start()
+    
+    # Start control loop
+    t_ctrl = threading.Thread(
+        target=control_loop,
+        args=(network_handler, telemetry_manager, control_system, arduino_serial),
+        daemon=True
+    )
+    t_ctrl.start()
 
     # Start telemetry send loop
     t_tel = threading.Thread(
@@ -407,10 +433,13 @@ def main():
             arduino_serial.disconnect()
             
         network_handler.shutdown()
-        telemetry_manager.stop_sensor_thread()
-        
+
         if video_server:
             video_server.shutdown()
+
+        time.sleep(0.5)  # give OS time to release ports
+        
+        telemetry_manager.stop_sensor_thread()
         
         if camera:
             try:
