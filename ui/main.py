@@ -33,7 +33,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPainter, QColor, QFont
 from subspectra.control.ps5_controller import PS5Controller
 
-USE_LOCAL = False #True
+USE_LOCAL = True #False
 
 PI_IP = "127.0.0.1" if USE_LOCAL else "192.168.2.2"
 PI_PORT = 5055

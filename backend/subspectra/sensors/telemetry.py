@@ -237,6 +237,7 @@ class TelemetryManager:
                 "ultrasonic_cm": 50,
                 "ph": 7.0,
                 "tds": 350,
+                "temp_c": 20,
                 "large": [0,0,0,0],
                 "small": [0,0,0,0]
             }
