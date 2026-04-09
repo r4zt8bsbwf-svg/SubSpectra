@@ -23,6 +23,9 @@ class ArduinoSerial:
         """Open serial port."""
         try:
             self.ser = serial.Serial(self.port, self.baudrate, timeout=self.timeout)
+            time.sleep(2)
+            self.ser.reset_input_buffer()
+            self.ser.reset_output_buffer()
             self.alive = True
             print(f"[Arduino] Connected to {self.port}")
         except serial.SerialException as e:
@@ -101,9 +104,10 @@ class ArduinoSerial:
             try:
                 data = json.dumps(self.command_queue)
 
-                print("[SERIAL WRITE]:", data)  # 👈 ADD THIS LINE
+                print("[SERIAL WRITE]:", data)
 
                 self.ser.write((data + "\n").encode('utf-8'))
+                self.ser.flush()
             except Exception as e:
                 print(f"[Arduino] Write error: {e}")
                 self.disconnect()
