@@ -100,6 +100,9 @@ class ArduinoSerial:
                 return
             try:
                 data = json.dumps(self.command_queue)
+
+                print("[SERIAL WRITE]:", data)  # 👈 ADD THIS LINE
+
                 self.ser.write((data + "\n").encode('utf-8'))
             except Exception as e:
                 print(f"[Arduino] Write error: {e}")
