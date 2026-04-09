@@ -268,6 +268,7 @@ def control_loop(network_handler, telemetry_manager, control_system, arduino_ser
     while RUNNING:
         with network_handler.lock:
             cmd = dict(network_handler.latest_command)
+            print("[CONTROL] Incoming cmd:", cmd)
 
         motors = cmd.get("motors", {
             "large": [0,0,0,0],
@@ -281,8 +282,6 @@ def control_loop(network_handler, telemetry_manager, control_system, arduino_ser
                 "large": [0,0,0,0],
                 "small": [0,0,0,0]
             }
-
-        # ---------------- ACTION HANDLING ----------------
 
         # ---------------- ACTION HANDLING ----------------
 
@@ -357,12 +356,17 @@ def control_loop(network_handler, telemetry_manager, control_system, arduino_ser
         motors["small"] = [max(-1, min(1, x)) for x in motors["small"]]
 
         # ---------------- SEND TO ARDUINO ----------------
+        print("[CONTROL] Motors computed:", motors)
 
         if arduino_serial:
-            arduino_serial.send_command({
+            packet = {
                 "motors": motors,
                 "actions": actions
-            })
+            }
+
+            print("[CONTROL] Sending to Arduino:", packet)
+
+            arduino_serial.send_command(packet)
             arduino_serial.flush_command()
 
         # ---------------- FEEDBACK TO UI ----------------
