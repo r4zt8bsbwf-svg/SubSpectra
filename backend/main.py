@@ -125,10 +125,6 @@ class NetworkHandler:
                             with self.lock:
                                 self.latest_command = msg.get("data", {})
 
-                        elif "motors" in msg and self.arduino_serial:
-                            self.arduino_serial.send_command(msg)
-                            self.arduino_serial.flush_command()
-
                     except json.JSONDecodeError:
                         print("[Network] Bad JSON packet")
 
@@ -363,7 +359,10 @@ def control_loop(network_handler, telemetry_manager, control_system, arduino_ser
         # ---------------- SEND TO ARDUINO ----------------
 
         if arduino_serial:
-            arduino_serial.send_command({"motors": motors})
+            arduino_serial.send_command({
+                "motors": motors,
+                "actions": actions
+            })
             arduino_serial.flush_command()
 
         # ---------------- FEEDBACK TO UI ----------------
@@ -394,7 +393,6 @@ def main():
         if port:
             print(f"[Arduino] Found on {port}")
             arduino_serial = ArduinoSerial(port=port, baudrate=115200)
-            
             try:
                 arduino_serial.start()
             except Exception as e:
