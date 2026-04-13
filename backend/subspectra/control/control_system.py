@@ -57,9 +57,9 @@ class ControlSystem:
         
         # Motor smoothing
         self.prev_small = [0.0, 0.0, 0.0, 0.0]
-        self.slew_rate = 0.05   # max change per update step
+        self.slew_rate = 0.1
         self.prev_large = [0.0, 0.0, 0.0, 0.0]
-        self.large_slew = 0.1
+        self.large_slew = 0.2
 
     def update(self, imu_data, depth, pilot_input):
         """
@@ -103,11 +103,11 @@ class ControlSystem:
             roll_output  = self.roll_pid.update(self.target_roll,  current_roll,  dt)
             pitch_output = self.pitch_pid.update(self.target_pitch, current_pitch, dt)
             
-        def deadband(val, dz=0.02):
-            return 0.0 if abs(val) < dz else val
+            def deadband(val, dz=0.02):
+                return 0.0 if abs(val) < dz else val
         
-        roll_output = deadband(roll_output)
-        pitch_output = deadband(pitch_output)
+            roll_output = deadband(roll_output)
+            pitch_output = deadband(pitch_output)
 
         else:
             roll_output  = 0.0
@@ -195,6 +195,14 @@ class ControlSystem:
         # Clamp raw outputs
         small = [max(min(m, 1.0), -1.0) for m in small]
         large = [max(min(m, 1.0), -1.0) for m in large]
+        
+        if not self.stabilize_enabled:
+            self.prev_small = small.copy()
+            self.prev_large = large.copy()
+            return {
+                "small": small,
+                "large": large
+            }
         
         for i in range(4):
             delta = large[i] - self.prev_large[i]
