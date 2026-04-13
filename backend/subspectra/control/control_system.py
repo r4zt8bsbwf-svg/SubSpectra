@@ -58,6 +58,8 @@ class ControlSystem:
         # Motor smoothing
         self.prev_small = [0.0, 0.0, 0.0, 0.0]
         self.slew_rate = 0.05   # max change per update step
+        self.prev_large = [0.0, 0.0, 0.0, 0.0]
+        self.large_slew = 0.1
 
     def update(self, imu_data, depth, pilot_input):
         """
@@ -82,8 +84,9 @@ class ControlSystem:
 
         deadzone = 0.05
 
-        if abs(vertical_input) > deadzone:
-            self.target_depth += vertical_input * 0.5 * dt  # 0.5 m/s scaling
+        if self.stabilize_enabled:
+            if abs(vertical_input) > deadzone:
+                self.target_depth += vertical_input * 0.5 * dt  # 0.5 m/s scaling
 
         # -------------------------
         # STABILIZATION LOGIC
@@ -103,7 +106,10 @@ class ControlSystem:
             roll_output  = 0.0
             pitch_output = 0.0
 
-        depth_output = self.depth_pid.update(self.target_depth, current_depth, dt)
+        if self.stabilize_enabled:
+           depth_output = self.depth_pid.update(self.target_depth, current_depth, dt)
+        else:
+            depth_output = pilot_input.get("vertical", 0.0)
 
         # -------------------------
         # MOTOR MIXING
@@ -170,10 +176,25 @@ class ControlSystem:
 
         # Rear Right
         large[3] = forward * math.cos(angle) + strafe * math.sin(angle) + yaw
-
+        
+        large = [x * self.sensitivity for x in large]
+        small = [x * self.sensitivity for x in small]
+        
         # Clamp raw outputs
         small = [max(min(m, 1.0), -1.0) for m in small]
         large = [max(min(m, 1.0), -1.0) for m in large]
+        
+        for i in range(4):
+            delta = large[i] - self.prev_large[i]
+
+            if delta > self.large_slew:
+                delta = self.large_slew
+            elif delta < -self.large_slew:
+                delta = -self.large_slew
+
+            large[i] = self.prev_large[i] + delta
+
+        self.prev_large = large.copy()
 
         # ---- Slew rate limiting on small motors ----
         for i in range(4):

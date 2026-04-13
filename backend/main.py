@@ -264,66 +264,38 @@ class VideoServer:
                 
 def control_loop(network_handler, telemetry_manager, control_system, arduino_serial):
     interval = 0.02  # 50 Hz
+    prev_reset = False
+    
+    mode_sensitivity = {
+        "MANUAL": 1.0,
+        "STABILIZE": 0.8,
+        "ANGLE HOLD": 0.7,
+        "INSPECTION": 0.4
+    }
+
+    control_system.sensitivity = mode_sensitivity.get(mode, 1.0)
 
     while RUNNING:
         with network_handler.lock:
             cmd = dict(network_handler.latest_command)
-            print("[CONTROL] Incoming cmd:", cmd)
 
-        motors = cmd.get("motors", {
-            "large": [0,0,0,0],
-            "small": [0,0,0,0]
+        inputs = cmd.get("inputs", {
+            "forward": 0,
+            "yaw": 0,
+            "vertical": 0,
+            "strafe": 0
         })
 
         actions = cmd.get("actions", {})
+        mode = cmd.get("mode", "MANUAL")
         
-        if not cmd:
-            motors = {
-                "large": [0,0,0,0],
-                "small": [0,0,0,0]
-            }
-
-        # ---------------- ACTION HANDLING ----------------
-
-        control_state = {
-            "angle_hold": control_system.angle_hold_enabled,
-            "stabilize": control_system.stabilize_enabled
-        }
-
-        # Angle Hold Toggle
-        if actions.get("angle_hold_toggle"):
-            if not getattr(control_system, "_angle_hold_pressed", False):
-                control_system.angle_hold_enabled = not control_system.angle_hold_enabled
-            control_system._angle_hold_pressed = True
-        else:
-            control_system._angle_hold_pressed = False
-
-        # Stabilize Toggle
-        if actions.get("stabilize_toggle"):
-            if not getattr(control_system, "_stabilize_pressed", False):
-                control_system.stabilize_enabled = not control_system.stabilize_enabled
-            control_system._stabilize_pressed = True
-        else:
-            control_system._stabilize_pressed = False
-
-        # IMU Reset
-        if actions.get("imu_reset"):
-            if not getattr(control_system, "_imu_reset_pressed", False):
-                control_system.target_roll = 0
-                control_system.target_pitch = 0
-                control_system.roll_pid.reset()
-                control_system.pitch_pid.reset()
-            control_system._imu_reset_pressed = True
-        else:
-            control_system._imu_reset_pressed = False
-
-        # Update state AFTER changes
-        control_state["angle_hold"] = control_system.angle_hold_enabled
-        control_state["stabilize"] = control_system.stabilize_enabled
-
-        telemetry_manager.update_pi_sensors({
-            "control": control_state
-        })
+        if actions.get("imu_reset") and not prev_reset:
+            control_system.target_roll = 0
+            control_system.target_pitch = 0
+            control_system.roll_pid.reset()
+            control_system.pitch_pid.reset()
+        
+        prev_reset = actions.get("imu_reset", False)
             
 
         # ---------------- SENSOR DATA ----------------
@@ -333,38 +305,45 @@ def control_loop(network_handler, telemetry_manager, control_system, arduino_ser
 
         roll = orientation.get("roll", 0)
         pitch = orientation.get("pitch", 0)
+        
+        
+        # -------- MODE HANDLING --------
 
-        # ---------------- PID (example) ----------------
+        # Set mode flags
+        control_system.stabilize_enabled = (mode in ["STABILIZE", "ANGLE HOLD"])
+        control_system.angle_hold_enabled = (mode == "ANGLE HOLD")
+        
+        control_system.sensitivity = mode_sensitivity.get(mode, 1.0)
 
-        if control_system.angle_hold_enabled:
-            roll_correction = control_system.roll_pid.compute(
-                control_system.target_roll, roll
-            )
-            pitch_correction = control_system.pitch_pid.compute(
-                control_system.target_pitch, pitch
-            )
-
-            # Apply to vertical motors (example mapping)
-            motors["small"][0] += pitch_correction
-            motors["small"][1] += pitch_correction
-            motors["small"][2] -= pitch_correction
-            motors["small"][3] -= pitch_correction
-
-        # ---------------- CLAMP ----------------
-
+        # Angle hold target
+        if "target_angle" in actions:
+            control_system.target_pitch = actions["target_angle"]
+        
+        # Compute motors using control system
+        motors = control_system.update(
+            imu_data={
+                "roll": roll,
+                "pitch": pitch
+            },
+            depth=pi_data.get("depth_m", 0),
+            pilot_input=inputs
+        )
+        
+        if mode == "INSPECTION":
+            motors["large"][0] = 0
+            motors["large"][1] = 0
+            motors["small"] = [0, 0, 0, 0]
+            
+        # -------- FINAL SAFETY CLAMP --------
         motors["large"] = [max(-1, min(1, x)) for x in motors["large"]]
         motors["small"] = [max(-1, min(1, x)) for x in motors["small"]]
-
-        # ---------------- SEND TO ARDUINO ----------------
-        print("[CONTROL] Motors computed:", motors)
-
+            
+        # -------- SEND TO ARDUINO --------
         if arduino_serial:
             packet = {
                 "motors": motors,
                 "actions": actions
             }
-
-            print("[CONTROL] Sending to Arduino:", packet)
 
             arduino_serial.send_command(packet)
             arduino_serial.flush_command()
@@ -372,7 +351,8 @@ def control_loop(network_handler, telemetry_manager, control_system, arduino_ser
         # ---------------- FEEDBACK TO UI ----------------
 
         telemetry_manager.update_pi_sensors({
-            "motors": motors
+            "motors": motors,
+            "control": {"mode": mode}
         })
 
         time.sleep(interval)

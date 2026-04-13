@@ -626,19 +626,35 @@ class DisplayWidget(QWidget):
 
                 x_start = width - 300
                 y_start = 40
+                
+                mode_sensitivity = {
+                    "MANUAL": 1.0,
+                    "STABILIZE": 0.8,
+                    "ANGLE HOLD": 0.7,
+                    "INSPECTION": 0.4
+                }
 
                 for i, mode in enumerate(modes):
                     rect_x = x_start
                     rect_y = y_start + i * 40
-
+                    
+                    sens = mode_sensitivity.get(mode, 1.0)
+                    
                     if i == current:
                         painter.setPen(QColor(0,255,0))
+                    else:
+                        painter.setPen(QColor(0,150,0))
+
+                    if mode == "ANGLE HOLD":
+                        display_text = f{mode} - {int(self.main_window.target_angle)}° ({int(sens*100)}%)"
+                    else:
+                        display_text = f"{mode} ({int{sens*100)}%)"
+
+                    if i == current:
                         painter.setBrush(Qt.NoBrush)
                         painter.drawRect(rect_x, rect_y, 200, 30)
-                    else:
-                        painter.setBrush(Qt.NoBrush)
 
-                    painter.drawText(rect_x + 10, rect_y + 20, mode)
+                    painter.drawText(rect_x + 10, rect_y + 20, display_text)
             
             if hasattr(self.main_window, "message_time") and time.time() - self.main_window.message_time < 2:
                 painter.setPen(QColor(0,255,0))
@@ -707,10 +723,6 @@ class MainWindow(QMainWindow):
         
         self.controller = PS5Controller()
         
-        self.controller_timer = QTimer()
-        self.controller_timer.timeout.connect(self.poll_controller)
-        self.controller_timer.start(20)  # 50 Hz
-        
         self.control_timer = QTimer()
         self.control_timer.timeout.connect(self.control_loop)
         self.control_timer.start(20)  # 50 Hz
@@ -721,7 +733,8 @@ class MainWindow(QMainWindow):
         self.lights_on = False
 
         self.current_mode = 0
-        self.modes = ["MANUAL", "ANGLE HOLD", "STABILIZE"]
+        self.modes = ["MANUAL", "ANGLE HOLD", "STABILIZE", "INSPECTION"]
+        self.target_angle = 0.0
 
         self.recording_video = False
         self.video_writer = None
@@ -760,8 +773,23 @@ class MainWindow(QMainWindow):
             buttons = self.controller.get_button_presses()
             dpad = self.controller.get_hat_presses()
             
+            if self.modes[self.current_mode] == "ANGLE HOLD":
+                if dpad.get("up") and not self.prev_dpad.get("up"):
+                    self.target_angle += 2
+                if dpad.get("down") and not self.prev_dpad.get("up"):
+                    self.target_angle -= 2
+                    
+            self.target_angle = max(-45, min(45, self.target_angle))
+            
+            imu_reset = False
+            if dpad.get("right") and not self.prev_dpad.get("right"):
+                imu_reset = True
+            
             if buttons.get("circle") and not self.prev_buttons.get("circle"):
                 self.current_mode = (self.current_mode + 1) % len(self.modes)
+                
+                self.message = f"MODE: {self.modes[self.current_mode]}"
+                self.message_time = time.time()
                 
             if buttons.get("cross") and not self.prev_buttons.get("cross"):
                 self.lights_on = not self.lights_on
@@ -819,34 +847,27 @@ class MainWindow(QMainWindow):
                     self.message = "Data Saved"
                     self.message_time = time.time()
 
-            forward = axes.get("forward", 0)
-            turn = axes.get("yaw", 0)
-            vertical = axes.get("vertical", 0)
+            # -------- INPUT PACKET --------
 
-            large = [
-                forward + turn,
-                forward - turn,
-                forward + turn,
-                forward - turn
-            ]
-
-            small = [vertical] * 4
-
-            large = [max(-1, min(1, x)) for x in large]
-            small = [max(-1, min(1, x)) for x in small]
-
-            motors = {
-                "large": large,
-                "small": small
+            inputs = {
+                "forward": axes.get("forward", 0),
+                "yaw": axes.get("yaw", 0),
+                "vertical": axes.get("vertical", 0),
+                "strafe": axes.get("strafe", 0)
             }
 
-            self.last_motors = motors
+            actions = {
+                "lights": self.lights_on,
+                "imu_reset": imu_reset,
+            }
+            
+            if self.modes[self.current_mode] == "ANGLE HOLD":
+                actions["target_angle"] = self.target_angle
 
             self.client.send_control({
-                "motors": motors,
-                "actions": {
-                    "lights": self.lights_on
-                }
+                "mode": self.modes[self.current_mode],
+                "inputs": inputs,
+                "actions": actions
             })
             
             self.prev_buttons = buttons.copy()

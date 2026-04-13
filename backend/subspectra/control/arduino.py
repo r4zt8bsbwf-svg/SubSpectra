@@ -104,8 +104,6 @@ class ArduinoSerial:
             try:
                 data = json.dumps(self.command_queue)
 
-                print("[SERIAL WRITE]:", data)
-
                 self.ser.write((data + "\n").encode('utf-8'))
                 self.ser.flush()
             except Exception as e:
