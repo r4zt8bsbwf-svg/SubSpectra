@@ -406,7 +406,6 @@ def control_loop(network_handler, telemetry_manager, control_system, camera_stat
         if mode == "INSPECTION":
             motors["large"][0] = 0
             motors["large"][1] = 0
-            motors["small"] = [0, 0, 0, 0]
             
         # -------- FINAL SAFETY CLAMP --------
         motors["large"] = [max(-1, min(1, x)) for x in motors["large"]]

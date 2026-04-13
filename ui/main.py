@@ -404,7 +404,7 @@ class DisplayWidget(QWidget):
             frame = self.video_client.get_frame()
 
             if frame is not None:
-                self.last_valid_frame = frame
+                self.last_valid_frame = frame.copy()
 
             if frame is not None:
                 h, w, ch = frame.shape
@@ -502,7 +502,7 @@ class DisplayWidget(QWidget):
                 y += 25
 
                 # ---- Motor Visualization (Bottom Right) ----
-                motors = data.get("motors")
+                motors = data.get("pi", {}).get("motors")
             
                 if motors and "large" in motors:
                     self.main_window.last_motors = motors
@@ -786,6 +786,9 @@ class MainWindow(QMainWindow):
             imu_reset = False
             if dpad.get("right") and not self.prev_dpad.get("right"):
                 imu_reset = True
+                
+                self.messgae = "IMU RESET"
+                self.message_time = time.time()
             
             if buttons.get("circle") and not self.prev_buttons.get("circle"):
                 self.current_mode = (self.current_mode + 1) % len(self.modes)
@@ -858,10 +861,10 @@ class MainWindow(QMainWindow):
             
             if mode == "MANUAL":
                 inputs = {
-                    "forward": 0,
-                    "yaw": 0,
+                    "forward": deadband(axes.get("forward", 0)),
+                    "yaw": deadband(axes.get("yaw", 0)),
                     "vertical": deadband(axes.get("vertical", 0)),
-                    "strafe": 0
+                    "strafe": deadband(axes.get("strafe", 0))
                 }
             
             else:

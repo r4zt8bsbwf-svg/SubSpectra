@@ -49,8 +49,8 @@ class ControlSystem:
         self.target_depth = 0.0
 
         # PID Controllers
-        self.roll_pid  = PID(0.15, 0.0, 0.15, output_limit=0.4)
-        self.pitch_pid = PID(0.15, 0.0, 0.15, output_limit=0.4)
+        self.roll_pid  = PID(0.15, 0.0, 0.05, output_limit=0.4)
+        self.pitch_pid = PID(0.15, 0.0, 0.05, output_limit=0.4)
         self.depth_pid = PID(1.0, 0.0, 0.2,  output_limit=0.8)
 
         self.last_time = time.time()
@@ -70,6 +70,7 @@ class ControlSystem:
 
         now = time.time()
         dt = now - self.last_time
+        dt = max(0.001, min(dt, 0.05))
         self.last_time = now
 
         current_roll  = imu_data.get("roll", 0.0)
@@ -101,13 +102,19 @@ class ControlSystem:
 
             roll_output  = self.roll_pid.update(self.target_roll,  current_roll,  dt)
             pitch_output = self.pitch_pid.update(self.target_pitch, current_pitch, dt)
+            
+        def deadband(val, dz=0.02):
+            return 0.0 if abs(val) < dz else val
+        
+        roll_output = deadband(roll_output)
+        pitch_output = deadband(pitch_output)
 
         else:
             roll_output  = 0.0
             pitch_output = 0.0
 
         if self.stabilize_enabled:
-           depth_output = self.depth_pid.update(self.target_depth, current_depth, dt)
+            depth_output = self.depth_pid.update(self.target_depth, current_depth, dt)
         else:
             depth_output = pilot_input.get("vertical", 0.0)
 
