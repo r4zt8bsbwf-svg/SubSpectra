@@ -8,7 +8,6 @@ from PySide6.QtWidgets import QVBoxLayout
 from PySide6.QtGui import QImage, QPixmap
 import cv2
 import time
-import sys
 import os
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -115,6 +114,7 @@ class PiClient:
                 print("[UI] Backend disconnected:", e)
                 self.connected = False
                 self.latest_data = {}
+                self.sock = None
                 break
             
     def get_latest(self):
@@ -404,7 +404,7 @@ class DisplayWidget(QWidget):
             frame = self.video_client.get_frame()
 
             if frame is not None:
-                self.last_valid_frame = frame.copy()
+                self.last_valid_frame = frame
 
             if frame is not None:
                 h, w, ch = frame.shape
@@ -498,13 +498,15 @@ class DisplayWidget(QWidget):
                 painter.drawText(20, y, f"Mode: {mode}")
                 y += 25
             
-                painter.drawText(20, y, f"Lights: {'ON' if getattr(self.main_window, "lights_on", False) else 'OFF'}")
+                painter.drawText(20, y, f"Lights: {'ON' if getattr(self.main_window, 'lights_on', False) else 'OFF'}")
                 y += 25
 
                 # ---- Motor Visualization (Bottom Right) ----
-                motors = arduino.get("motors")
+                motors = data.get("motors")
             
-                if not motors or "large" not in motors:
+                if motors and "large" in motors:
+                    self.main_window.last_motors = motors
+                else:
                     motors = self.main_window.last_motors
 
                 large = motors.get("large", [0,0,0,0])
@@ -776,7 +778,7 @@ class MainWindow(QMainWindow):
             if self.modes[self.current_mode] == "ANGLE HOLD":
                 if dpad.get("up") and not self.prev_dpad.get("up"):
                     self.target_angle += 2
-                if dpad.get("down") and not self.prev_dpad.get("up"):
+                if dpad.get("down") and not self.prev_dpad.get("down"):
                     self.target_angle -= 2
                     
             self.target_angle = max(-50, min(50, self.target_angle))
@@ -798,7 +800,7 @@ class MainWindow(QMainWindow):
                 self.hud_enabled = not self.hud_enabled
                 
                 
-            if buttons.get("r1"):
+            if buttons.get("r1") and not self.prev_buttons.get("r1"):
                 frame = self.display.last_valid_frame
                 if frame is not None:
                     filename = os.path.join(PICTURES_DIR, f"{int(time.time())}.jpg")
@@ -848,13 +850,27 @@ class MainWindow(QMainWindow):
                     self.message_time = time.time()
 
             # -------- INPUT PACKET --------
-
-            inputs = {
-                "forward": axes.get("forward", 0),
-                "yaw": axes.get("yaw", 0),
-                "vertical": axes.get("vertical", 0),
-                "strafe": axes.get("strafe", 0)
-            }
+            
+            mode = self.modes[self.current_mode]
+            
+            def deadband(val, dz=0.05):
+                return 0 if abs(val) < dz else val
+            
+            if mode == "MANUAL":
+                inputs = {
+                    "forward": 0,
+                    "yaw": 0,
+                    "vertical": deadband(axes.get("vertical", 0)),
+                    "strafe": 0
+                }
+            
+            else:
+                inputs = {
+                    "forward": axes.get("forward", 0),
+                    "yaw": axes.get("yaw", 0),
+                    "vertical": axes.get("vertical", 0),
+                    "strafe": axes.get("strafe", 0)
+                }
 
             actions = {
                 "lights": self.lights_on,
