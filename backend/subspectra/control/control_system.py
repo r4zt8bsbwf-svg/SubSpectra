@@ -47,6 +47,9 @@ class ControlSystem:
         self.target_roll = 0.0
         self.target_pitch = 0.0
         self.target_depth = 0.0
+        
+        self.roll_offset = 0.0
+        self.pitch_offset = 0.0
 
         # PID Controllers
         self.roll_pid  = PID(0.15, 0.0, 0.05, output_limit=0.4)

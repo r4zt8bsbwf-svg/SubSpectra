@@ -364,12 +364,27 @@ def control_loop(network_handler, telemetry_manager, control_system, camera_stat
         actions = cmd.get("actions", {})
         mode = cmd.get("mode", "MANUAL")
         control_system.sensitivity = mode_sensitivity.get(mode, 1.0)
+
+        # ---------------- SENSOR DATA ----------------
+
+        pi_data = telemetry_manager.pi_sensor_data
+        orientation = pi_data.get("orientation", {})
+        
+        raw_roll = orientation.get("roll", 0)
+        raw_pitch = orientation.get("pitch", 0)
+
+        roll = raw_roll - control_system.roll_offset
+        pitch = raw_pitch - control_system.pitch_offset
+        current_depth = pi_data.get("depth_m", 0)
         
         if actions.get("imu_reset") and not prev_reset:
             print("[Control] IMU reset triggered")
             
-            control_system.target_roll = roll
-            control_system.target_pitch = pitch
+            control_system.roll_offset = raw_roll
+            control_system.pitch_offset = raw_pitch
+            
+            control_system.target_roll = 0.0
+            control_system.target_pitch = 0.0
             control_system.target_depth = current_depth
             
             control_system.roll_pid.reset()
@@ -378,17 +393,8 @@ def control_loop(network_handler, telemetry_manager, control_system, camera_stat
             
             control_system.prev_small = [0.0, 0.0, 0.0, 0.0]
             control_system.prev_large = [0.0, 0.0, 0.0, 0.0]
-        
-        prev_reset = actions.get("imu_reset", False)
             
-
-        # ---------------- SENSOR DATA ----------------
-
-        pi_data = telemetry_manager.pi_sensor_data
-        orientation = pi_data.get("orientation", {})
-
-        roll = orientation.get("roll", 0)
-        pitch = orientation.get("pitch", 0)
+        prev_reset = actions.get("imu_reset", False)
         
         
         # -------- MODE HANDLING --------
@@ -398,7 +404,7 @@ def control_loop(network_handler, telemetry_manager, control_system, camera_stat
         control_system.angle_hold_enabled = (mode == "ANGLE HOLD")
 
         # Angle hold target
-        if "target_angle" in actions:
+        if "target_angle" in actions and not actions.get("imu_reset"):
             control_system.target_pitch = actions["target_angle"]
         
         # Compute motors using control system
@@ -407,7 +413,7 @@ def control_loop(network_handler, telemetry_manager, control_system, camera_stat
                 "roll": roll,
                 "pitch": pitch
             },
-            depth=pi_data.get("depth_m", 0),
+            depth=current_depth,
             pilot_input=inputs
         )
         
@@ -437,6 +443,10 @@ def control_loop(network_handler, telemetry_manager, control_system, camera_stat
         telemetry_manager.update_pi_sensors({
             "motors": motors,
             "control": {"mode": mode},
+            "orientation": {
+                "roll": roll,
+                "pitch": pitch
+            },
             "status": {
                 "camera_active": cam is not None and hasattr(cam, "running") and cam.running
             }

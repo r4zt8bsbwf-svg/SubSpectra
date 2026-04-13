@@ -502,9 +502,9 @@ class DisplayWidget(QWidget):
                 y += 25
 
                 # ---- Motor Visualization (Bottom Right) ----
-                motors = data.get("pi", {}).get("motors")
+                motors = data.get("pi", {}).get("motors", None)
             
-                if motors and "large" in motors:
+                if isinstance(motors, dict) and "large" in motors and "small" in motors:
                     self.main_window.last_motors = motors
                 else:
                     motors = self.main_window.last_motors
