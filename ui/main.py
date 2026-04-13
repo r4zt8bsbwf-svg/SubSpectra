@@ -787,7 +787,7 @@ class MainWindow(QMainWindow):
             if dpad.get("right") and not self.prev_dpad.get("right"):
                 imu_reset = True
                 
-                self.messgae = "IMU RESET"
+                self.message = "IMU RESET"
                 self.message_time = time.time()
             
             if buttons.get("circle") and not self.prev_buttons.get("circle"):
@@ -880,7 +880,7 @@ class MainWindow(QMainWindow):
                 "imu_reset": imu_reset,
             }
             
-            if self.modes[self.current_mode] == "ANGLE HOLD":
+            if mode == "ANGLE HOLD":
                 actions["target_angle"] = self.target_angle
 
             self.client.send_control({

@@ -366,10 +366,18 @@ def control_loop(network_handler, telemetry_manager, control_system, camera_stat
         control_system.sensitivity = mode_sensitivity.get(mode, 1.0)
         
         if actions.get("imu_reset") and not prev_reset:
-            control_system.target_roll = 0
-            control_system.target_pitch = 0
+            print("[Control] IMU reset triggered")
+            
+            control_system.target_roll = roll
+            control_system.target_pitch = pitch
+            control_system.target_depth = current_depth
+            
             control_system.roll_pid.reset()
             control_system.pitch_pid.reset()
+            control_system.depth_pid.reset()
+            
+            control_system.prev_small = [0.0, 0.0, 0.0, 0.0]
+            control_system.prev_large = [0.0, 0.0, 0.0, 0.0]
         
         prev_reset = actions.get("imu_reset", False)
             
