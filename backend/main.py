@@ -16,6 +16,8 @@ from subspectra.camera.oakd import OakDCamera
 RUNNING_ON_PI = platform.system() == "Linux"
 RUNNING = True
 
+camera_lock = threading.Lock()
+
 # ------------------ Configuration ------------------ #
 TELEMETRY_HZ = 15.0
 COMMAND_LOOP_HZ = 15.0
@@ -153,18 +155,17 @@ class NetworkHandler:
                 self.client_conn.close()
             except:
                 pass
-
-        if self.server_socket:
-            try:
-                self.server_socket.close()
-            except:
-                pass
                 
         if self.server_socket:
             try:
                 self.server_socket.shutdown(socket.SHUT_RDWR)
             except:
                 pass
+            try:
+                self.server_socket.close()
+            except:
+                pass
+                
                 
 def find_arduino_port():
     ports = glob.glob('/dev/ttyACM*') + glob.glob('/dev/ttyUSB*')
@@ -176,6 +177,7 @@ def arduino_watchdog(telemetry_manager):
         now = time.time()
         
         if now - last_attempt > 2:
+            last_attempt = now
             arduino = telemetry_manager.arduino_serial
             
             if arduino is None or not arduino.connected:
@@ -194,7 +196,8 @@ def arduino_watchdog(telemetry_manager):
         
 def camera_watchdog(state):
     while RUNNING:
-        cam = state["camera"]
+        with camera_lock:
+            cam = state["camera"]
         if cam is None or not hasattr(cam, "running") or not cam.running:
             if state["video"]:
                 try:
@@ -207,13 +210,14 @@ def camera_watchdog(state):
                 
                 cam = OakDCamera()
                 cam.start()
+                
+                with camera_lock:
+                    state["camera"] = cam
 
-                state["camera"] = cam
+                    video = VideoServer(state)
+                    video.start()
 
-                video = VideoServer(state)
-                video.start()
-
-                state["video"] = video
+                    state["video"] = video
 
                 print("[Camera] Reconnected")
 
@@ -286,7 +290,8 @@ class VideoServer:
     def _video_loop(self, conn):
         conn.settimeout(1.0)
         while RUNNING:
-            camera = self.state["camera"]
+            with camera_lock:
+                camera = self.state["camera"]
 
             if camera is None:
                 time.sleep(0.05)
@@ -312,7 +317,8 @@ class VideoServer:
 
             except Exception as e:
                 print("[Video] Camera lost:", e)
-                self.state["camera"] = None
+                with camera_lock:
+                    self.state["camera"] = None
                 break
                 
     def shutdown(self):
@@ -333,7 +339,7 @@ class VideoServer:
             except:
                 pass
                 
-def control_loop(network_handler, telemetry_manager, control_system, arduino_serial, camera_state):
+def control_loop(network_handler, telemetry_manager, control_system, camera_state):
     interval = 0.02  # 50 Hz
     prev_reset = False
     
@@ -418,12 +424,14 @@ def control_loop(network_handler, telemetry_manager, control_system, arduino_ser
             arduino.flush_command()
 
         # ---------------- FEEDBACK TO UI ----------------
+        with camera_lock:
+            cam = camera_state["camera"]
 
         telemetry_manager.update_pi_sensors({
             "motors": motors,
             "control": {"mode": mode},
             "status": {
-                "camera_active": camera_state["camera"] is not None
+                "camera_active": cam is not None and hasattr(cam, "running") and cam.running
             }
         })
 
@@ -498,7 +506,7 @@ def main():
     # Start control loop
     t_ctrl = threading.Thread(
         target=control_loop,
-        args=(network_handler, telemetry_manager, control_system, arduino_serial, camera_state),
+        args=(network_handler, telemetry_manager, control_system, camera_state),
         daemon=True
     )
     t_ctrl.start()

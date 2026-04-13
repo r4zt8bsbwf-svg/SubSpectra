@@ -18,6 +18,7 @@ class ArduinoSerial:
         # Serial connection placeholder
         self.ser = None
         self.alive = False
+        self.connected = False
 
     def connect(self):
         """Open serial port."""
@@ -27,16 +28,24 @@ class ArduinoSerial:
             self.ser.reset_input_buffer()
             self.ser.reset_output_buffer()
             self.alive = True
+            self.connected = True
             print(f"[Arduino] Connected to {self.port}")
         except serial.SerialException as e:
             print(f"[Arduino] Serial connection failed: {e}")
             self.alive = False
+            self.connected = False
 
     def disconnect(self):
         self.alive = False
+        self.connected = False
+
         if self.ser:
-            self.ser.close()
+            try:
+                self.ser.close()
+            except:
+                pass
             self.ser = None
+
         print("[Arduino] Disconnected")
 
     def start(self):
@@ -99,7 +108,7 @@ class ArduinoSerial:
 
     def flush_command(self):
         with self.lock:
-            if not self.command_queue or not self.alive or not self.ser:
+            if not self.command_queue or not self.connected or not self.ser:
                 return
             try:
                 data = json.dumps(self.command_queue)
