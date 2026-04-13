@@ -160,17 +160,75 @@ class NetworkHandler:
             except:
                 pass
                 
+        if self.server_socket:
+            try:
+                self.server_socket.shutdown(socket.SHUT_RDWR)
+            except:
+                pass
+                
 def find_arduino_port():
     ports = glob.glob('/dev/ttyACM*') + glob.glob('/dev/ttyUSB*')
     return ports[0] if ports else None
+    
+def arduino_watchdog(telemetry_manager):
+    last_attempt = 0
+    while RUNNING:
+        now = time.time()
+        
+        if now - last_attempt > 2:
+            arduino = telemetry_manager.arduino_serial
+            
+            if arduino is None or not arduino.connected:
+                port = find_arduino_port()
+            
+                if port:
+                    try:
+                        print(f"[Arduino] Reconnecting on {port}")
+                        arduino = ArduinoSerial(port=port, baudrate=115200)
+                        arduino.start()
+                        telemetry_manager.arduino_serial = arduino
+                    except Exception as e:
+                        print("[Arduino] Reconnect failed:", e)
+
+            time.sleep(2)
+        
+def camera_watchdog(state):
+    while RUNNING:
+        cam = state["camera"]
+        if cam is None or not hasattr(cam, "running") or not cam.running:
+            if state["video"]:
+                try:
+                    state["video"].shutdown()
+                except:
+                    pass
+                state["video"] = None
+            try:
+                print("[Camera] Attempting reconnect...")
+                
+                cam = OakDCamera()
+                cam.start()
+
+                state["camera"] = cam
+
+                video = VideoServer(state)
+                video.start()
+
+                state["video"] = video
+
+                print("[Camera] Reconnected")
+
+            except Exception as e:
+                print("[Camera] Still not available:", e)
+
+        time.sleep(3)
 
 class VideoServer:
     """
     Streams JPEG frames to a single client over TCP.
     """
 
-    def __init__(self, camera):
-        self.camera = camera
+    def __init__(self, state):
+        self.state = state
         self.server_socket = None
         self.client_conn = None
         self.lock = threading.Lock()
@@ -214,8 +272,8 @@ class VideoServer:
                 print(f"[Video] Stream error: {e}")
             finally:
                 print("[Video] Client disconnected")
-                if self.camera:
-                    self.camera.frame = None
+                if self.state["camera"]:
+                    self.state["camera"].frame = None
                 
                 try:
                     conn.close()
@@ -228,7 +286,13 @@ class VideoServer:
     def _video_loop(self, conn):
         conn.settimeout(1.0)
         while RUNNING:
-            frame = self.camera.get_frame()
+            camera = self.state["camera"]
+
+            if camera is None:
+                time.sleep(0.05)
+                continue
+
+            frame = camera.get_frame()
 
             if frame is None:
                 time.sleep(0.01)
@@ -246,7 +310,9 @@ class VideoServer:
                     print("[Video] Send failed:", e)
                     break
 
-            except Exception:
+            except Exception as e:
+                print("[Video] Camera lost:", e)
+                self.state["camera"] = None
                 break
                 
     def shutdown(self):
@@ -258,11 +324,16 @@ class VideoServer:
 
         if self.server_socket:
             try:
+                self.server_socket.shutdown(socket.SHUT_RDWR)
+            except:
+                pass
+
+            try:
                 self.server_socket.close()
             except:
                 pass
                 
-def control_loop(network_handler, telemetry_manager, control_system, arduino_serial):
+def control_loop(network_handler, telemetry_manager, control_system, arduino_serial, camera_state):
     interval = 0.02  # 50 Hz
     prev_reset = False
     
@@ -272,8 +343,6 @@ def control_loop(network_handler, telemetry_manager, control_system, arduino_ser
         "ANGLE HOLD": 0.7,
         "INSPECTION": 0.4
     }
-
-    control_system.sensitivity = mode_sensitivity.get(mode, 1.0)
 
     while RUNNING:
         with network_handler.lock:
@@ -288,6 +357,7 @@ def control_loop(network_handler, telemetry_manager, control_system, arduino_ser
 
         actions = cmd.get("actions", {})
         mode = cmd.get("mode", "MANUAL")
+        control_system.sensitivity = mode_sensitivity.get(mode, 1.0)
         
         if actions.get("imu_reset") and not prev_reset:
             control_system.target_roll = 0
@@ -312,8 +382,6 @@ def control_loop(network_handler, telemetry_manager, control_system, arduino_ser
         # Set mode flags
         control_system.stabilize_enabled = (mode in ["STABILIZE", "ANGLE HOLD"])
         control_system.angle_hold_enabled = (mode == "ANGLE HOLD")
-        
-        control_system.sensitivity = mode_sensitivity.get(mode, 1.0)
 
         # Angle hold target
         if "target_angle" in actions:
@@ -339,25 +407,29 @@ def control_loop(network_handler, telemetry_manager, control_system, arduino_ser
         motors["small"] = [max(-1, min(1, x)) for x in motors["small"]]
             
         # -------- SEND TO ARDUINO --------
-        if arduino_serial:
+        arduino = telemetry_manager.arduino_serial
+        if arduino and arduino.connected:
             packet = {
                 "motors": motors,
                 "actions": actions
             }
 
-            arduino_serial.send_command(packet)
-            arduino_serial.flush_command()
+            arduino.send_command(packet)
+            arduino.flush_command()
 
         # ---------------- FEEDBACK TO UI ----------------
 
         telemetry_manager.update_pi_sensors({
             "motors": motors,
-            "control": {"mode": mode}
+            "control": {"mode": mode},
+            "status": {
+                "camera_active": camera_state["camera"] is not None
+            }
         })
 
         time.sleep(interval)
 
-def telemetry_send_loop(network_handler, telemetry_manager, camera):
+def telemetry_send_loop(network_handler, telemetry_manager):
     """
     Build telemetry packet and send to Mac at fixed rate.
     """
@@ -388,22 +460,24 @@ def main():
     else:
         print("[Dev] Running in simulation mode (Mac)")
         arduino_serial = None
-    
-    camera = None
-    video_server = None
+        
+    camera_state = {
+        "camera": None,
+        "video": None
+    }
     
     if RUNNING_ON_PI:
-        camera = OakDCamera()
-        camera.start()
-        
-        video_server = VideoServer(camera)
-        video_server.start()
+            threading.Thread(
+                target=camera_watchdog,
+                args=(camera_state,),
+                daemon=True
+            ).start()
         
     # Playstation Controller
     controller = None
 
     # Telemetry manager
-    telemetry_manager = TelemetryManager(arduino_serial, camera)
+    telemetry_manager = TelemetryManager(arduino_serial, None)
     if RUNNING_ON_PI:
         telemetry_manager.start_sensor_thread()
         
@@ -414,17 +488,24 @@ def main():
     network_handler = NetworkHandler(arduino_serial, telemetry_manager)
     network_handler.start()
     
+    # Arduino thread
+    threading.Thread(
+        target=arduino_watchdog,
+        args=(telemetry_manager,),
+        daemon=True
+    ).start()
+    
     # Start control loop
     t_ctrl = threading.Thread(
         target=control_loop,
-        args=(network_handler, telemetry_manager, control_system, arduino_serial),
+        args=(network_handler, telemetry_manager, control_system, arduino_serial, camera_state),
         daemon=True
     )
     t_ctrl.start()
 
     # Start telemetry send loop
     t_tel = threading.Thread(
-        target=telemetry_send_loop, args=(network_handler, telemetry_manager, camera), daemon=True
+        target=telemetry_send_loop, args=(network_handler, telemetry_manager), daemon=True
     )
     t_tel.start()
 
@@ -443,16 +524,16 @@ def main():
             
         network_handler.shutdown()
 
-        if video_server:
-            video_server.shutdown()
+        if camera_state["video"]:
+            camera_state["video"].shutdown()
 
         time.sleep(0.5)  # give OS time to release ports
         
         telemetry_manager.stop_sensor_thread()
         
-        if camera:
+        if camera_state["camera"]:
             try:
-                camera.stop()
+                camera_state["camera"].stop()
             except:
                 pass
 

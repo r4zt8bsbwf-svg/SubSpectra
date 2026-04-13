@@ -646,13 +646,13 @@ class DisplayWidget(QWidget):
                         painter.setPen(QColor(0,150,0))
 
                     if mode == "ANGLE HOLD":
-                        display_text = f{mode} - {int(self.main_window.target_angle)}° ({int(sens*100)}%)"
+                        display_text = f"{mode} - {int(self.main_window.target_angle)}° ({int(sens*100)}%)"
                     else:
-                        display_text = f"{mode} ({int{sens*100)}%)"
+                        display_text = f"{mode} ({int(sens*100)}%)"
 
                     if i == current:
                         painter.setBrush(Qt.NoBrush)
-                        painter.drawRect(rect_x, rect_y, 200, 30)
+                        painter.drawRect(rect_x, rect_y, 240, 30)
 
                     painter.drawText(rect_x + 10, rect_y + 20, display_text)
             
@@ -779,7 +779,7 @@ class MainWindow(QMainWindow):
                 if dpad.get("down") and not self.prev_dpad.get("up"):
                     self.target_angle -= 2
                     
-            self.target_angle = max(-45, min(45, self.target_angle))
+            self.target_angle = max(-50, min(50, self.target_angle))
             
             imu_reset = False
             if dpad.get("right") and not self.prev_dpad.get("right"):
