@@ -115,12 +115,20 @@ class ControlSystem:
         # MOTOR MIXING
         # -------------------------
 
-        motors = self.mix_motors(
-            roll_output,
-            pitch_output,
-            depth_output,
-            pilot_input
-        )
+        if not self.stabilize_enabled:
+            motors = self.mix_motors(
+                0.0,
+                0.0,
+                depth_output,
+                pilot_input
+            )
+        else:
+            motors = self.mix_motors(
+                roll_output,
+                pitch_output,
+                depth_output,
+                pilot_input
+            )
 
         return motors
 
@@ -176,9 +184,6 @@ class ControlSystem:
 
         # Rear Right
         large[3] = forward * math.cos(angle) + strafe * math.sin(angle) + yaw
-        
-        large = [x * self.sensitivity for x in large]
-        small = [x * self.sensitivity for x in small]
         
         # Clamp raw outputs
         small = [max(min(m, 1.0), -1.0) for m in small]
