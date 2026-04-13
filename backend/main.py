@@ -349,6 +349,13 @@ def control_loop(network_handler, telemetry_manager, control_system, camera_stat
         "ANGLE HOLD": 0.7,
         "INSPECTION": 0.4
     }
+    
+    def normalize_angle(angle):
+        while angle > 180:
+            angle -= 360
+        while angle < -180:
+            angle += 360
+        return angle
 
     while RUNNING:
         with network_handler.lock:
@@ -373,8 +380,8 @@ def control_loop(network_handler, telemetry_manager, control_system, camera_stat
         raw_roll = orientation.get("roll", 0)
         raw_pitch = orientation.get("pitch", 0)
 
-        roll = raw_roll - control_system.roll_offset
-        pitch = raw_pitch - control_system.pitch_offset
+        roll = normalize_angle(raw_roll - control_system.roll_offset)
+        pitch = normalize_angle(raw_pitch - control_system.pitch_offset)
         current_depth = pi_data.get("depth_m", 0)
         
         if actions.get("imu_reset") and not prev_reset:

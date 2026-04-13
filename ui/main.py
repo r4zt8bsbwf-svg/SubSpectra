@@ -856,7 +856,7 @@ class MainWindow(QMainWindow):
             
             mode = self.modes[self.current_mode]
             
-            def deadband(val, dz=0.05):
+            def deadband(val, dz=0.12):
                 return 0 if abs(val) < dz else val
             
             if mode == "MANUAL":
