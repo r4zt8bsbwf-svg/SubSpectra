@@ -77,11 +77,18 @@ class ArduinoSerial:
 
                     try:
                         packet = json.loads(line)
-                        if "id" in packet and "pi_send_time" in packet:
-                                return_time = time.time()
+                        if "id" in packet and "arduino_receive_time" in packet:
                                 cmd_id = packet["id"]
-                                if self.network_handler:
-                                    self.network_handler.mark_arduino_return(cmd_id, return_time)
+                                arduino_raw = packet.get("arduino_receive_time")
+                                if arduino_raw is None:
+                                    continue
+                                arduino_time = arduino_raw / 1000.0
+                                return_time = time.time()
+                                if hasattr(self, "network_handler") and self.network_handler:
+                                    for entry in reversed(self.network_handler.latency_log):
+                                        if entry["id"] == cmd_id:
+                                            entry["arduino_return_time"] = return_time
+                                            break
 
                         with self.lock:
                             self.latest_sensor = packet
