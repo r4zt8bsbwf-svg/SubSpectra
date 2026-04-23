@@ -98,6 +98,8 @@ class NetworkHandler:
         self.server_socket  = None
         
         self.latency_log = []
+        
+        self.arduino_rtt = {}
 
         # Latest parsed control command from UI
         self.latest_command   = {}
@@ -114,7 +116,7 @@ class NetworkHandler:
 
         with open(filename, "w", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=[
-                "id", "mode", "forward", "yaw", "vertical", "strafe", "ui_send_time", "pi_receive_time", "pi_to_arduino_time", "ui_to_pi_latency_ms", "pi_processing_delay_ms"
+                "id", "mode", "forward", "yaw", "vertical", "strafe", "ui_send_time", "pi_receive_time",  "pi_to_arduino_time", "arduino_return_time", "ui_to_pi_latency_ms", "pi_processing_delay_ms", "arduino_round_trip_ms"
             ])
             writer.writeheader()
             
@@ -127,24 +129,34 @@ class NetworkHandler:
                 else:
                     ui_to_pi = None
                     pi_proc  = None
+                    
+                arduino_return = entry.get("arduino_return_time")
+
+                    if arduino_return and entry["pi_to_arduino_time"]:
+                        arduino_rtt = (arduino_return - entry["pi_to_arduino_time"]) * 1000
+
+                    else:
+                        arduino_rtt = None
 
                 writer.writerow({
                     "id": entry["id"],
                     "mode": entry.get("mode"),
                     "forward": entry.get("forward"),
                     "yaw": entry.get("yaw"),
+                    "vertical": entry.get("vertical"),
                     "strafe": entry.get("strafe"),
                     "ui_send_time": entry["ui_send_time"],
                     "pi_receive_time": entry["pi_receive_time"],
                     "pi_to_arduino_time": entry["pi_to_arduino_time"],
+                    "arduino_return_time": arduino_return,
                     "ui_to_pi_latency_ms": ui_to_pi,
-                    "pi_processing_delay_ms": pi_proc
+                    "pi_processing_delay_ms": pi_proc,
+                    "arduino_round_trip_ms": arduino_rtt
                 })
 
         print(f"[Network] Latency log saved to {filename}")
         
     def mark_arduino_send(self, cmd_id, send_time):
-        # Find matching entry and update it
         for entry in reversed(self.latency_log):
             if entry["id"] == cmd_id:
                 entry["pi_to_arduino_time"] = send_time
@@ -763,6 +775,7 @@ def main():
     # ------------------------------------------------------------------
     network_handler = NetworkHandler()
     network_handler.start()
+    arduino_serial.network_handler = network_handler
 
     # ------------------------------------------------------------------
     # Background threads

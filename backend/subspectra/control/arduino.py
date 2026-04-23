@@ -9,6 +9,7 @@ class ArduinoSerial:
         self.port = port
         self.baudrate = baudrate
         self.timeout = timeout
+        self.network_handler = None
 
         # State shared with other threads
         self.lock = threading.Lock()
@@ -76,6 +77,11 @@ class ArduinoSerial:
 
                     try:
                         packet = json.loads(line)
+                        if "id" in packet and "pi_send_time" in packet:
+                                return_time = time.time()
+                                cmd_id = packet["id"]
+                                if self.network_handler:
+                                    self.network_handler.mark_arduino_return(cmd_id, return_time)
 
                         with self.lock:
                             self.latest_sensor = packet
