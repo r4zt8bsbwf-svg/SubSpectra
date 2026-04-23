@@ -132,11 +132,11 @@ class NetworkHandler:
                     
                 arduino_return = entry.get("arduino_return_time")
 
-                    if arduino_return and entry["pi_to_arduino_time"]:
-                        arduino_rtt = (arduino_return - entry["pi_to_arduino_time"]) * 1000
+                if arduino_return and entry["pi_to_arduino_time"]:
+                    arduino_rtt = (arduino_return - entry["pi_to_arduino_time"]) * 1000
 
-                    else:
-                        arduino_rtt = None
+                else:
+                    arduino_rtt = None
 
                 writer.writerow({
                     "id": entry["id"],
