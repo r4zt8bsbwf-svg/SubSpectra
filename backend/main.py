@@ -114,7 +114,7 @@ class NetworkHandler:
 
         with open(filename, "w", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=[
-                "id", "ui_send_time", "pi_receive_time", "pi_to_arduino_time", "ui_to_pi_latency_ms", "pi_processing_delay_ms"
+                "id", "mode", "forward", "yaw", "vertical", "strafe", "ui_send_time", "pi_receive_time", "pi_to_arduino_time", "ui_to_pi_latency_ms", "pi_processing_delay_ms"
             ])
             writer.writeheader()
             
@@ -130,6 +130,10 @@ class NetworkHandler:
 
                 writer.writerow({
                     "id": entry["id"],
+                    "mode": entry.get("mode"),
+                    "forward": entry.get("forward"),
+                    "yaw": entry.get("yaw"),
+                    "strafe": entry.get("strafe"),
                     "ui_send_time": entry["ui_send_time"],
                     "pi_receive_time": entry["pi_receive_time"],
                     "pi_to_arduino_time": entry["pi_to_arduino_time"],
@@ -227,11 +231,20 @@ class NetworkHandler:
                                 
                                 print(f"[PI RECEIVE] id={cmd_id} latency={latency_ms:.2f} ms")
                                 
+                                inputs = data.get("inputs", {})
+                                mode = data.get("mode", "UNKNOWN")
+                                
                                 self.latency_log.append({
                                     "id": cmd_id,
                                     "ui_send_time": send_time,
                                     "pi_receive_time": recv_time,
-                                    "pi_to_arduino_time": None
+                                    "pi_to_arduino_time": None,
+                                    
+                                    "mode": mode,
+                                    "forward": inputs.get("forward", 0),
+                                    "yaw": inputs.get("yaw", 0),
+                                    "vertical": inputs.get("vertical", 0),
+                                    "strafe": inputs.get("strafe", 0)
                                 })
                                 
                             with self.lock:
