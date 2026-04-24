@@ -109,7 +109,7 @@ class ArduinoSerial:
 
     def flush_command(self):
         with self.lock:
-            if not self.command_queue is None or not self.connected or not self.ser:
+            if self.command_queue is None or not self.connected or not self.ser:
                 return
             try:
                 data = json.dumps(self.command_queue)
