@@ -13,10 +13,11 @@ class ArduinoSerial:
         # State shared with other threads
         self.lock = threading.Lock()
         self.latest_sensor = {}   # sensors from Arduino
-        self.command_queue = {}   # latest motor commands to send
+        self.command_queue = None
 
         # Serial connection placeholder
         self.ser = None
+        
         self.alive = False
         self.connected = False
 
@@ -108,13 +109,12 @@ class ArduinoSerial:
 
     def flush_command(self):
         with self.lock:
-            if not self.command_queue or not self.connected or not self.ser:
+            if not self.command_queue is None or not self.connected or not self.ser:
                 return
             try:
                 data = json.dumps(self.command_queue)
 
                 self.ser.write((data + "\n").encode('utf-8'))
-                self.ser.flush()
             except Exception as e:
                 print(f"[Arduino] Write error: {e}")
                 self.disconnect()

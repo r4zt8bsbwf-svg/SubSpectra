@@ -135,19 +135,15 @@ class PiClient:
     def send_control(self, control_dict):
         if not self.connected or not self.sock:
             return
-    
+
         try:
             msg = json.dumps({
                 "type": "control",
                 "data": control_dict
             }) + "\n"
-        
-            threading.Thread(
-                target=self._safe_send,
-                args=(msg,),
-                daemon=True
-            ).start()
-        
+
+            self.sock.sendall(msg.encode("utf-8"))
+
         except Exception as e:
             print("Control send failed:", e)
             self.connected = False
@@ -805,10 +801,17 @@ class MainWindow(QMainWindow):
                 
             if buttons.get("r1") and not self.prev_buttons.get("r1"):
                 frame = self.display.last_valid_frame
+                if frame is None:
+                    pixmap = self.display.grab()
+                    qimg = pixmap.toImage().convertToFormat(QImage.Format_BGR888)
+                    ptr = qimg.bits()
+                    arr = np.frombuffer(ptr, dtype=np.uint8).reshape(qimg.height(), qimg.width(), 3)
+                    frame = arr.copy()
+                    self.message = "Picture Saved"
+                    self.message_time = time.time()
                 if frame is not None:
                     filename = os.path.join(PICTURES_DIR, f"{int(time.time())}.jpg")
                     cv2.imwrite(filename, frame)
-
                     self.message = "Picture Saved"
                     self.message_time = time.time()
                     
@@ -856,15 +859,12 @@ class MainWindow(QMainWindow):
             
             mode = self.modes[self.current_mode]
             
-            def deadband(val, dz=0.12):
-                return 0 if abs(val) < dz else val
-            
             if mode == "MANUAL":
                 inputs = {
-                    "forward": deadband(axes.get("forward", 0)),
-                    "yaw": deadband(axes.get("yaw", 0)),
-                    "vertical": deadband(axes.get("vertical", 0)),
-                    "strafe": deadband(axes.get("strafe", 0))
+                    "forward": axes.get("forward", 0),
+                    "yaw": axes.get("yaw", 0),
+                    "vertical": axes.get("vertical", 0),
+                    "strafe": axes.get("strafe", 0)
                 }
             
             else:
@@ -882,12 +882,23 @@ class MainWindow(QMainWindow):
             
             if mode == "ANGLE HOLD":
                 actions["target_angle"] = self.target_angle
+                
+            timestamp = time.time()
+            
+            if not hasattr(self, "cmd_id"):
+                self.cmd_id = 0
+            
+            self.cmd_id += 1
 
-            self.client.send_control({
+            packet = {
+                "id": self.cmd_id,
                 "mode": self.modes[self.current_mode],
                 "inputs": inputs,
-                "actions": actions
-            })
+                "actions": actions,
+                "timestamp": timestamp
+            }
+            
+            self.client.send_control(packet)
             
             self.prev_buttons = buttons.copy()
             self.prev_dpad = dpad.copy()
