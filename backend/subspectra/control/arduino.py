@@ -115,6 +115,8 @@ class ArduinoSerial:
                 data = json.dumps(self.command_queue)
 
                 self.ser.write((data + "\n").encode('utf-8'))
+                
+                self.command_queue = None
             except Exception as e:
                 print(f"[Arduino] Write error: {e}")
                 self.disconnect()

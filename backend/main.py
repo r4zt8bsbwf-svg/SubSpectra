@@ -684,7 +684,6 @@ def main():
     # ------------------------------------------------------------------
     network_handler = NetworkHandler()
     network_handler.start()
-    arduino_serial.network_handler = network_handler
 
     # ------------------------------------------------------------------
     # Background threads
