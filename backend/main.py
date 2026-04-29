@@ -50,8 +50,12 @@ camera_lock = threading.Lock()
 
 def find_arduino_port():
     """Return the first available ACM/USB serial port, or None."""
-    ports = glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*")
-    return ports[0] if ports else None
+    port = "/dev/serial0"
+    
+    if not os.path.exists(port):
+        print("[Arduino] ERROR: /dev/serial0 not found")
+        return None
+    return port
 
 
 def normalize_angle(angle):
