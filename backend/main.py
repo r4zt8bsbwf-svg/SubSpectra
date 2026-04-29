@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import csv
+import os
 
 from subspectra.control.arduino import ArduinoSerial
 from subspectra.control.control_system import ControlSystem
