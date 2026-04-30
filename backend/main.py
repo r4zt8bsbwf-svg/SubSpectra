@@ -51,7 +51,8 @@ camera_lock = threading.Lock()
 
 def find_arduino_port():
     """Return the first available ACM/USB serial port, or None."""
-    port = "/dev/serial0"
+    ports = glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*")
+    return ports[0] if ports else None
     
     if not os.path.exists(port):
         print("[Arduino] ERROR: /dev/serial0 not found")
