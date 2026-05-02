@@ -77,7 +77,7 @@ class OakDCamera:
         cam_rgb.setColorOrder(dai.ColorCameraProperties.ColorOrder.BGR)
         cam_rgb.setVideoSize(1280, 720)
 
-        xout_rgb = pipeline.createXLinkOut()
+        xout_rgb = pipeline.create(dai.node.XLinkOut)
         xout_rgb.setStreamName("rgb")
         cam_rgb.video.link(xout_rgb.input)
 
@@ -107,7 +107,7 @@ class OakDCamera:
         left.out.link(stereo.left)
         right.out.link(stereo.right)
 
-        xout_depth = pipeline.createXLinkOut()
+        xout_depth = pipeline.create(dai.node.XLinkOut)
         xout_depth.setStreamName("depth")
         stereo.depth.link(xout_depth.input)
 
