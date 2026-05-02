@@ -69,48 +69,47 @@ class OakDCamera:
     def _oakd_loop(self):
         pipeline = dai.Pipeline()
 
-        with pipeline:
-            # -------- RGB CAMERA --------
-            cam_rgb = pipeline.create(dai.node.ColorCamera)
-            cam_rgb.setBoardSocket(dai.CameraBoardSocket.RGB)
-            cam_rgb.setResolution(dai.ColorCameraProperties.SensorResolution.THE_1080_P)
-            cam_rgb.setInterleaved(False)
-            cam_rgb.setColorOrder(dai.ColorCameraProperties.ColorOrder.BGR)
-            cam_rgb.setVideoSize(1280, 720)
+        # -------- RGB CAMERA --------
+        cam_rgb = pipeline.create(dai.node.ColorCamera)
+        cam_rgb.setBoardSocket(dai.CameraBoardSocket.RGB)
+        cam_rgb.setResolution(dai.ColorCameraProperties.SensorResolution.THE_1080_P)
+        cam_rgb.setInterleaved(False)
+        cam_rgb.setColorOrder(dai.ColorCameraProperties.ColorOrder.BGR)
+        cam_rgb.setVideoSize(1280, 720)
 
-            xout_rgb = pipeline.createXLinkOut()
-            xout_rgb.setStreamName("rgb")
-            cam_rgb.video.link(xout_rgb.input)
+        xout_rgb = pipeline.createXLinkOut()
+        xout_rgb.setStreamName("rgb")
+        cam_rgb.video.link(xout_rgb.input)
 
-            # -------- MONO CAMERAS --------
-            left = pipeline.create(dai.node.MonoCamera)
-            right = pipeline.create(dai.node.MonoCamera)
+        # -------- MONO CAMERAS --------
+        left = pipeline.create(dai.node.MonoCamera)
+        right = pipeline.create(dai.node.MonoCamera)
 
-            left.setBoardSocket(dai.CameraBoardSocket.LEFT)
-            right.setBoardSocket(dai.CameraBoardSocket.RIGHT)
+        left.setBoardSocket(dai.CameraBoardSocket.LEFT)
+        right.setBoardSocket(dai.CameraBoardSocket.RIGHT)
 
-            left.setResolution(dai.MonoCameraProperties.SensorResolution.THE_400_P)
-            right.setResolution(dai.MonoCameraProperties.SensorResolution.THE_400_P)
+        left.setResolution(dai.MonoCameraProperties.SensorResolution.THE_400_P)
+        right.setResolution(dai.MonoCameraProperties.SensorResolution.THE_400_P)
 
-            # -------- DEPTH --------
-            stereo = pipeline.create(dai.node.StereoDepth)
-            stereo.setDefaultProfilePreset(
-                dai.node.StereoDepth.PresetMode.HIGH_DENSITY
-            )
+        # -------- DEPTH --------
+        stereo = pipeline.create(dai.node.StereoDepth)
+        stereo.setDefaultProfilePreset(
+            dai.node.StereoDepth.PresetMode.HIGH_DENSITY
+        )
 
-            stereo.setLeftRightCheck(True)
-            stereo.setSubpixel(False)
-            stereo.setExtendedDisparity(False)
+        stereo.setLeftRightCheck(True)
+        stereo.setSubpixel(False)
+        stereo.setExtendedDisparity(False)
 
-            # Align depth to RGB
-            stereo.setDepthAlign(dai.CameraBoardSocket.RGB)
+        # Align depth to RGB
+        stereo.setDepthAlign(dai.CameraBoardSocket.RGB)
 
-            left.out.link(stereo.left)
-            right.out.link(stereo.right)
+        left.out.link(stereo.left)
+        right.out.link(stereo.right)
 
-            xout_depth = pipeline.createXLinkOut()
-            xout_depth.setStreamName("depth")
-            stereo.depth.link(xout_depth.input)
+        xout_depth = pipeline.createXLinkOut()
+        xout_depth.setStreamName("depth")
+        stereo.depth.link(xout_depth.input)
 
         with dai.Device(pipeline) as device:
             q_rgb = device.getOutputQueue(name="rgb", maxSize=1, blocking=False)
@@ -128,11 +127,12 @@ class OakDCamera:
                         self.frame = in_rgb.getCvFrame()
 
                         # FPS calculation
-                        now = time.time()
-                        dt = now - prev_time
-                        if dt > 0:
-                            self.fps = 1.0 / dt
-                        prev_time = now
+                        frame_count += 1
+                        if frame_count >= 10:
+                            now = time.time()
+                            self.fps = frame_count / (now - prev_time)
+                            prev_time = now
+                            frame_count = 0
 
                     if in_depth is not None:
                         self.depth_frame = in_depth.getFrame()
