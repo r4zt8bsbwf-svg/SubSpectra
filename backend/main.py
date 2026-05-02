@@ -344,20 +344,41 @@ class VideoServer:
 
             try:
                 frame = cam.get_frame()
+                depth_frame = cam.get_depth_frame()
 
                 if frame is None:
                     time.sleep(0.033)
                     continue
 
+                # =========================
+                # RGB STREAM
+                # =========================
                 resized = cv2.resize(frame, (640, 480))
+
                 ok, buf = cv2.imencode(".jpg", resized, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                if not ok:
-                    continue
+                if ok:
+                    data = buf.tobytes()
+                    conn.sendall(b'RGB' + struct.pack(">I", len(data)) + data)
 
-                data = buf.tobytes()
-                header = struct.pack(">I", len(data))
+                # =========================
+                # DEPTH STREAM (LIGHTWEIGHT)
+                # =========================
+                if depth_frame is not None:
 
-                conn.sendall(header + data)
+                    # downsample hard (performance)
+                    small = cv2.resize(depth_frame, (160, 120))
+
+                    # normalize to 0–255
+                    small = np.clip(small, 300, 8000)
+                    small = ((8000 - small) / (8000 - 300) * 255).astype(np.uint8)
+
+                    # apply colormap
+                    depth_color = cv2.applyColorMap(small, cv2.COLORMAP_TURBO)
+
+                    ok, buf = cv2.imencode(".jpg", depth_color, [cv2.IMWRITE_JPEG_QUALITY, 60])
+                    if ok:
+                        data = buf.tobytes()
+                        conn.sendall(b'DEP' + struct.pack(">I", len(data)) + data)
 
             except Exception as e:
                 print(f"[Video] Stream error: {e}")
@@ -569,11 +590,23 @@ def control_loop(
         # Publish motor state back into telemetry so UI sees live values
         with camera_lock:
             cam = camera_state.get("camera")
+            
+        camera_data = {}
+        
+        if cam is not None:
+            try:
+                camera_data = {
+                    "depth_m": cam.get_depth(),
+                    "fps": cam.get_fps(),
+                }
+            except Exception as e:
+                print("[Camera] Telemetry read error:", e)
 
         telemetry_manager.update_pi_sensors({
             "motors": motors,
             "control": {"mode": mode},
             "orientation": {"roll": roll, "pitch": pitch},
+            "camera": camera_data,
             "status": {
                 "camera_active": (
                     cam is not None and getattr(cam, "running", False)

@@ -164,6 +164,11 @@ class VideoClient:
         self.connected = False
         self.lock = threading.Lock()
         self.latest_frame = None
+        self.latest_depth = None
+    
+    def get_depth(self):
+        with self.lock:
+            return self.latest_depth
 
     def connect(self):
         if not self.connected:
@@ -200,21 +205,27 @@ class VideoClient:
                     raise ConnectionError("Video disconnected")
 
                 buffer += chunk
-                while len(buffer) >= 4:
-                    size = int.from_bytes(buffer[:4], byteorder="big")
+                if len(buffer) > 5_000_000:
+                    buffer = b""
+                while len(buffer) >= 7:
+                    tag = buffer[:3]
+                    size = int.from_bytes(buffer[3:7], byteorder="big")
 
-                    if len(buffer) < 4 + size:
+                    if len(buffer) < 7 + size:
                         break
 
-                    frame_data = buffer[4:4+size]
-                    buffer = buffer[4+size:]
+                    frame_data = buffer[7:7+size]
+                    buffer = buffer[7+size:]
 
                     np_arr = np.frombuffer(frame_data, np.uint8)
                     frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
 
                     if frame is not None:
                         with self.lock:
-                            self.latest_frame = frame
+                            if tag == b'RGB':
+                                self.latest_frame = frame
+                            elif tag == b'DEP':
+                                self.latest_depth = frame
 
             except socket.timeout:
                 continue
@@ -223,6 +234,7 @@ class VideoClient:
                 print("[UI] Video disconnected:", e)
                 self.connected = False
                 self.latest_frame = None
+                self.latest_depth = None
                 break
 
     def get_frame(self):
@@ -329,6 +341,7 @@ class DisplayWidget(QWidget):
         self.sim_yaw = 0
         
         self.last_valid_frame = None
+        self.last_depth_frame = None
         
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -340,6 +353,11 @@ class DisplayWidget(QWidget):
     def update_orientation(self):
         self.cached_data = self.client.get_latest()
         data = self.cached_data
+        
+        camera = data.get("camera", {})
+        
+        self.camera_depth = camera.get("depth_m")
+        self.camera_fps = camera.get("fps")
         
         status = data.get("status", {})
         camera_active = status.get("camera_active", False)
@@ -443,6 +461,56 @@ class DisplayWidget(QWidget):
                     msg
                 )
                 
+            # ---- Depth View (Above IMU) ----
+            depth_frame = self.video_client.get_depth()
+
+            if depth_frame is not None:
+                self.last_depth_frame = depth_frame.copy()
+            else:
+                depth_frame = self.last_depth_frame
+
+            box_w = 200
+            box_h = 150
+            box_x = 20
+            box_y = height - 270 - box_h - 30  # above IMU
+
+            painter.setPen(QColor(0,255,0))
+            painter.drawRect(box_x, box_y, box_w, box_h)
+            painter.drawText(box_x + 5, box_y + 15, "Depth")
+
+            if depth_frame is not None:
+                if len(depth_frame.shape) == 2:
+                    depth_frame = cv2.cvtColor(depth_frame, cv2.COLOR_GRAY2BGR)
+                    
+                h, w, ch = depth_frame.shape
+                bytes_per_line = ch * w
+
+                qimg = QImage(
+                    depth_frame.data,
+                    w,
+                    h,
+                    bytes_per_line,
+                    QImage.Format_BGR888
+                )
+
+                scaled_depth = qimg.scaled(
+                    box_w,
+                    box_h,
+                    Qt.KeepAspectRatio,
+                    Qt.SmoothTransformation
+                )
+
+                painter.drawImage(box_x, box_y + 20, scaled_depth)
+            else:
+                painter.drawText(
+                    box_x,
+                    box_y,
+                    box_w,
+                    box_h,
+                    Qt.AlignCenter,
+                    "NO DEPTH"
+                )
+                
             if getattr(self.main_window, "recording_video", False) and frame is not None:
                 resized = cv2.resize(frame, (640, 480))
                 self.main_window.video_writer.write(resized)
@@ -450,6 +518,33 @@ class DisplayWidget(QWidget):
             arduino = data.get("arduino", {}) if self.client.connected else {}
             
             if getattr(self.main_window, "hud_enabled", True):
+            
+                # ---- Camera Info (Top Center) ----
+                camera = data.get("camera", {})
+
+                depth_cam = camera.get("depth_m")
+                fps = camera.get("fps")
+
+                painter.setPen(QColor(0,255,0))
+                painter.setFont(QFont("Courier", 18))
+
+                lines = []
+
+                if depth_cam is not None:
+                    lines.append(f"Distance: {depth_cam:.2f} m")
+
+                if fps is not None:
+                    lines.append(f"FPS: {fps:.1f}")
+
+                for i, line in enumerate(lines):
+                    painter.drawText(
+                        0,
+                        30 + i * 25,
+                        width,
+                        30,
+                        Qt.AlignCenter,
+                        line
+                    )
 
                 # ---- Sensor Column (Top Left) ----
                 painter.setPen(QColor(0, 255, 0))
