@@ -475,8 +475,8 @@ class DisplayWidget(QWidget):
             box_y = height - 270 - box_h - 30  # above IMU
 
             painter.setPen(QColor(0,255,0))
+            painter.drawText(box_x + 5, box_y - 5, "Depth")
             painter.drawRect(box_x, box_y, box_w, box_h)
-            painter.drawText(box_x + 5, box_y + 15, "Depth")
 
             if depth_frame is not None:
                 if len(depth_frame.shape) == 2:
@@ -500,7 +500,7 @@ class DisplayWidget(QWidget):
                     Qt.SmoothTransformation
                 )
 
-                painter.drawImage(box_x, box_y + 20, scaled_depth)
+                painter.drawImage(box_x, box_y, scaled_depth)
             else:
                 painter.drawText(
                     box_x,
