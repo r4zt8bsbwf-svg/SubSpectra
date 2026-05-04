@@ -2,7 +2,10 @@ numpy==1.26.4
 opencv-python==4.9.0.80
 pyserial==3.5
 evdev==1.7.0
-depthai==2.24.0.0
+
+picamera2
+ms5837
 
 adafruit-blinka==8.43.0
 adafruit-circuitpython-bno055==5.4.0
+adafruit-circuitpython-busdevice

@@ -14,7 +14,7 @@ import os
 from subspectra.control.arduino import ArduinoSerial
 from subspectra.control.control_system import ControlSystem
 from subspectra.sensors.telemetry import TelemetryManager
-from subspectra.camera.oakd import OakDCamera
+from subspectra.camera.picam import PiCamera
 
 # ----------------------------------------------------------------- config ---
 
@@ -298,7 +298,6 @@ class VideoServer:
         self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
-        # FIX: Retry with backoff instead of a tight loop
         delay = 1
         while RUNNING:
             try:
@@ -332,53 +331,27 @@ class VideoServer:
 
     def _stream_loop(self, conn):
         import cv2
-        import numpy as np
 
         while RUNNING:
             with camera_lock:
                 cam = self.camera_state.get("camera")
 
             if cam is None:
-                time.sleep(0.1)
+                time.sleep(0.005)
                 continue
 
             try:
                 frame = cam.get_frame()
-                depth_frame = cam.get_depth_frame()
 
                 if frame is None:
-                    time.sleep(0.033)
+                    time.sleep(0.001)
                     continue
 
-                # =========================
-                # RGB STREAM
-                # =========================
-                resized = cv2.resize(frame, (640, 480))
-
-                ok, buf = cv2.imencode(".jpg", resized, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                # Encode directly (no resize)
+                ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 50])
                 if ok:
                     data = buf.tobytes()
                     conn.sendall(b'RGB' + struct.pack(">I", len(data)) + data)
-
-                # =========================
-                # DEPTH STREAM (LIGHTWEIGHT)
-                # =========================
-                if depth_frame is not None:
-
-                    # downsample hard (performance)
-                    small = cv2.resize(depth_frame, (160, 120))
-
-                    # normalize to 0–255
-                    small = np.clip(small, 300, 8000)
-                    small = ((8000 - small) / (8000 - 300) * 255).astype(np.uint8)
-
-                    # apply colormap
-                    depth_color = cv2.applyColorMap(small, cv2.COLORMAP_TURBO)
-
-                    ok, buf = cv2.imencode(".jpg", depth_color, [cv2.IMWRITE_JPEG_QUALITY, 60])
-                    if ok:
-                        data = buf.tobytes()
-                        conn.sendall(b'DEP' + struct.pack(">I", len(data)) + data)
 
             except Exception as e:
                 print(f"[Video] Stream error: {e}")
@@ -444,7 +417,7 @@ def camera_watchdog(camera_state: dict, video_server: VideoServer):
             def _reconnect():
                 try:
                     print("[Camera] Attempting reconnect...")
-                    new_cam = OakDCamera()
+                    new_cam = PiCamera()
                     new_cam.start()
                     with camera_lock:
                         camera_state["camera"] = new_cam
@@ -596,7 +569,6 @@ def control_loop(
         if cam is not None:
             try:
                 camera_data = {
-                    "depth_m": cam.get_depth(),
                     "fps": cam.get_fps(),
                 }
             except Exception as e:

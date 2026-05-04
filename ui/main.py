@@ -82,7 +82,7 @@ class PiClient:
     def receive_loop(self):
         print("Receive thread started")
         buffer = ""
-        self.sock.settimeout(1.0)
+        self.sock.settimeout(0.1)
 
         while self.connected:
             try:
@@ -91,7 +91,10 @@ class PiClient:
                 if not chunk:
                     raise ConnectionError("Backend disconnected")
 
-                buffer += chunk.decode()
+                buffer += chunk.decode(errors="ignore")
+                
+                if len(buffer) > 1_000_000:
+                    buffer = buffer[-500_000:]
 
                 while "\n" in buffer:
                     line, buffer = buffer.split("\n", 1)
@@ -104,7 +107,7 @@ class PiClient:
                         pkt = json.loads(line)
                         with self.lock:
                             self.latest_data = pkt
-                    except:
+                    except json.JSONDecodeError:
                         pass
 
             except socket.timeout:
@@ -164,11 +167,6 @@ class VideoClient:
         self.connected = False
         self.lock = threading.Lock()
         self.latest_frame = None
-        self.latest_depth = None
-    
-    def get_depth(self):
-        with self.lock:
-            return self.latest_depth
 
     def connect(self):
         if not self.connected:
@@ -182,7 +180,7 @@ class VideoClient:
                     pass
                     
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self.sock.settimeout(1.0)
+            self.sock.settimeout(0.1)
             self.sock.connect((PI_IP, VIDEO_PORT))
 
             self.connected = True
@@ -195,7 +193,7 @@ class VideoClient:
 
     def receive_loop(self):
         buffer = b""
-        self.sock.settimeout(1.0)
+        self.sock.settimeout(0.1)
 
         while self.connected:
             try:
@@ -205,8 +203,9 @@ class VideoClient:
                     raise ConnectionError("Video disconnected")
 
                 buffer += chunk
-                if len(buffer) > 5_000_000:
-                    buffer = b""
+                if len(buffer) > 1_000_000:
+                    buffer = buffer[-500_000:]
+                    
                 while len(buffer) >= 7:
                     tag = buffer[:3]
                     size = int.from_bytes(buffer[3:7], byteorder="big")
@@ -224,8 +223,6 @@ class VideoClient:
                         with self.lock:
                             if tag == b'RGB':
                                 self.latest_frame = frame
-                            elif tag == b'DEP':
-                                self.latest_depth = frame
 
             except socket.timeout:
                 continue
@@ -234,7 +231,6 @@ class VideoClient:
                 print("[UI] Video disconnected:", e)
                 self.connected = False
                 self.latest_frame = None
-                self.latest_depth = None
                 break
 
     def get_frame(self):
@@ -341,7 +337,6 @@ class DisplayWidget(QWidget):
         self.sim_yaw = 0
         
         self.last_valid_frame = None
-        self.last_depth_frame = None
         
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -354,7 +349,7 @@ class DisplayWidget(QWidget):
         self.cached_data = self.client.get_latest()
         data = self.cached_data
         
-        camera = data.get("camera", {})
+        camera = data.get("pi", {}).get("camera", {})
         
         self.camera_depth = camera.get("depth_m")
         self.camera_fps = camera.get("fps")
@@ -436,7 +431,7 @@ class DisplayWidget(QWidget):
                     width,
                     height,
                     Qt.KeepAspectRatioByExpanding,
-                    Qt.SmoothTransformation
+                    Qt.FastTransformation
                 )
 
                 x = (scaled.width() - width) // 2
@@ -461,90 +456,13 @@ class DisplayWidget(QWidget):
                     msg
                 )
                 
-            # ---- Depth View (Above IMU) ----
-            depth_frame = self.video_client.get_depth()
-
-            if depth_frame is not None:
-                self.last_depth_frame = depth_frame.copy()
-            else:
-                depth_frame = self.last_depth_frame
-
-            box_w = 200
-            box_h = 150
-            box_x = 20
-            box_y = height - 270 - box_h - 30  # above IMU
-
-            painter.setPen(QColor(0,255,0))
-            painter.drawText(box_x + 5, box_y - 5, "Depth")
-            painter.drawRect(box_x, box_y, box_w, box_h)
-
-            if depth_frame is not None:
-                if len(depth_frame.shape) == 2:
-                    depth_frame = cv2.cvtColor(depth_frame, cv2.COLOR_GRAY2BGR)
-                    
-                h, w, ch = depth_frame.shape
-                bytes_per_line = ch * w
-
-                qimg = QImage(
-                    depth_frame.data,
-                    w,
-                    h,
-                    bytes_per_line,
-                    QImage.Format_BGR888
-                )
-
-                scaled_depth = qimg.scaled(
-                    box_w,
-                    box_h,
-                    Qt.KeepAspectRatio,
-                    Qt.SmoothTransformation
-                )
-
-                painter.drawImage(box_x, box_y, scaled_depth)
-            else:
-                painter.drawText(
-                    box_x,
-                    box_y,
-                    box_w,
-                    box_h,
-                    Qt.AlignCenter,
-                    "NO DEPTH"
-                )
-                
             if getattr(self.main_window, "recording_video", False) and frame is not None:
-                resized = cv2.resize(frame, (640, 480))
+                resized = cv2.resize(frame, (480, 360))
                 self.main_window.video_writer.write(resized)
             
             arduino = data.get("arduino", {}) if self.client.connected else {}
             
             if getattr(self.main_window, "hud_enabled", True):
-            
-                # ---- Camera Info (Top Center) ----
-                camera = data.get("camera", {})
-
-                depth_cam = camera.get("depth_m")
-                fps = camera.get("fps")
-
-                painter.setPen(QColor(0,255,0))
-                painter.setFont(QFont("Courier", 18))
-
-                lines = []
-
-                if depth_cam is not None:
-                    lines.append(f"Distance: {depth_cam:.2f} m")
-
-                if fps is not None:
-                    lines.append(f"FPS: {fps:.1f}")
-
-                for i, line in enumerate(lines):
-                    painter.drawText(
-                        0,
-                        30 + i * 25,
-                        width,
-                        30,
-                        Qt.AlignCenter,
-                        line
-                    )
 
                 # ---- Sensor Column (Top Left) ----
                 painter.setPen(QColor(0, 255, 0))
@@ -575,21 +493,35 @@ class DisplayWidget(QWidget):
                 temp = arduino.get("temp_c", "--")
                 painter.drawText(20, y, f"Water Temp: {temp} °C")
                 y += 25
+                
+                # Light Status
+                painter.drawText(20, y, f"Lights: {'ON' if getattr(self.main_window, 'lights_on', False) else 'OFF'}")
+                y += 25
+                
+                # ---- Connection Status ----
+                painter.drawText(20, y, f"Pi Connected: {self.client.connected}")
+                y += 25
+                
+                mode = "LIVE" if self.client.connected else "SIM"
+                painter.drawText(20, y, f"Mode: {mode}")
+                y += 25
 
-                # ---- CPU Temp Placeholder ----
+                # ---- CPU Temp ----
                 cpu_temp = data.get("pi", {}).get("cpu_temp", "--")
                 painter.drawText(20, y, f"CPU Temp: {cpu_temp} °C")
                 y += 25
 
-                # ---- Connection Status ----
-                painter.drawText(20, y, f"Pi Connected: {self.client.connected}")
-                y += 25
-        
-                mode = "LIVE" if self.client.connected else "SIM"
-                painter.drawText(20, y, f"Mode: {mode}")
-                y += 25
-            
-                painter.drawText(20, y, f"Lights: {'ON' if getattr(self.main_window, 'lights_on', False) else 'OFF'}")
+                camera = data.get("pi", {}).get("camera", {})
+                
+                fps = camera.get("fps")
+                
+                # FPS
+                if isinstance(fps, (int, float)):
+                    fps_str = f"{fps:.1f}"
+                else:
+                    fps_str = "--"
+                    
+                painter.drawText(20, y, f"FPS: {fps_str}")
                 y += 25
 
                 # ---- Motor Visualization (Bottom Right) ----
@@ -917,7 +849,7 @@ class MainWindow(QMainWindow):
                         filename,
                         cv2.VideoWriter_fourcc(*'MJPG'),
                         20,
-                        (640, 480)
+                        (480, 360)
                     )
                     self.recording_video = True
                     self.video_start_time = time.time()
