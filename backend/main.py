@@ -337,21 +337,26 @@ class VideoServer:
                 cam = self.camera_state.get("camera")
 
             if cam is None:
-                time.sleep(0.005)
+                time.sleep(0.01)
                 continue
 
             try:
                 frame = cam.get_frame()
 
                 if frame is None:
-                    time.sleep(0.001)
+                    time.sleep(0.005)
                     continue
 
-                # Encode directly (no resize)
-                ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 50])
+                # Resize (VERY IMPORTANT)
+                resized = cv2.resize(frame, (640, 480))
+
+                ok, buf = cv2.imencode(".jpg", resized, [cv2.IMWRITE_JPEG_QUALITY, 50])
                 if ok:
                     data = buf.tobytes()
                     conn.sendall(b'RGB' + struct.pack(">I", len(data)) + data)
+
+                # Prevent flooding
+                time.sleep(1/30)
 
             except Exception as e:
                 print(f"[Video] Stream error: {e}")
