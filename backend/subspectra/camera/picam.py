@@ -1,6 +1,7 @@
 import platform
 import threading
 import time
+import cv2
 
 RUNNING_ON_PI = platform.system() == "Linux"
 
@@ -43,11 +44,18 @@ class PiCamera:
             picam2 = Picamera2()
 
             config = picam2.create_video_configuration(
-                main={"size": (480, 360), "format": "RGB888"}
+                main={"size": (480, 360), "format": "RGB888"},
+                controls={"ScalerCrop": (0, 0, 4608, 2592)}
             )
 
             picam2.configure(config)
             picam2.start()
+            
+            picam2.set_controls({
+                "AwbEnable": False,
+                "ColourGains": (1.8, 1.5),
+                "AfMode": 2
+            })
 
             prev_time = time.time()
             frame_count = 0
@@ -57,7 +65,19 @@ class PiCamera:
 
                 if frame is not None:
                     # Convert RGB → BGR for OpenCV consistency
-                    self.frame = frame[:, :, ::-1]
+                    frame = frame[:, :, ::-1]  # RGB → BGR
+
+                    # color correction
+                    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
+                    l, a, b = cv2.split(frame)
+
+                    a = cv2.add(a, 5)   # reduce green
+                    b = cv2.add(b, 5)   # warm slightly
+
+                    frame = cv2.merge((l, a, b))
+                    frame = cv2.cvtColor(frame, cv2.COLOR_LAB2BGR)
+
+                    self.frame = frame
 
                     # FPS calculation
                     frame_count += 1
