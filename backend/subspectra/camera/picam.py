@@ -52,10 +52,26 @@ class PiCamera:
             picam2.start()
             
             picam2.set_controls({
-                "AwbEnable": False,
-                "ColourGains": (2.2, 1.4),
+                "AwbEnable": True,
                 "AfMode": 2,
                 "ScalerCrop": (0, 0, 4608, 2592)
+            })
+            
+            time.sleep(2)
+
+            metadata = picam2.capture_metadata()
+
+            gains = metadata.get("ColourGains", (1.0, 1.0))
+            exposure = metadata.get("ExposureTime", None)
+            analogue_gain = metadata.get("AnalogueGain", None)
+
+            print("Locked gains:", gains)
+
+            picam2.set_controls({
+                "AwbEnable": False,
+                "ColourGains": gains,
+                "ExposureTime": exposure,
+                "AnalogueGain": analogue_gain,
             })
 
             prev_time = time.time()
@@ -66,10 +82,16 @@ class PiCamera:
 
                 if frame is not None:
                     # Convert RGB → BGR for OpenCV consistency
-                    frame = frame[:, :, ::-1]  # RGB → BGR
+                    frame = frame[:, :, ::-1]
 
-                    # contrast / brightness
-                    frame = cv2.convertScaleAbs(frame, alpha=1.1, beta=8)
+                    # contrast + brightness
+                    frame = cv2.convertScaleAbs(frame, alpha=1.2, beta=10)
+
+                    # slight sharpening
+                    kernel = np.array([[0, 0.5, 0],
+                                       [-0.5, 3,-0.5],
+                                       [0, -0.5, 0]])
+                    frame = cv2.filter2D(frame, -1, kernel)
 
                     self.frame = frame
 
