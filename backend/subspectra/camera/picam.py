@@ -68,18 +68,6 @@ class PiCamera:
                     # Convert RGB → BGR for OpenCV consistency
                     frame = frame[:, :, ::-1]  # RGB → BGR
 
-                    # --- Color correction matrix (camera calibration style) ---
-                    M = np.array([
-                        [1.15, -0.05, -0.10],   # Red channel
-                        [-0.05, 1.10, -0.05],   # Green channel
-                        [-0.05, -0.10, 1.20]    # Blue channel
-                    ])
-
-                    frame = cv2.transform(frame, M)
-
-                    # clamp
-                    frame = np.clip(frame, 0, 255).astype(np.uint8)
-
                     # contrast / brightness
                     frame = cv2.convertScaleAbs(frame, alpha=1.1, beta=8)
 
