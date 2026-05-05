@@ -53,6 +53,7 @@ class PiCamera:
             
             picam2.set_controls({
                 "AwbEnable": True,
+                "AwbMode": 1
                 "AfMode": 2,
                 "ScalerCrop": (0, 0, 4608, 2592)
             })
@@ -67,12 +68,16 @@ class PiCamera:
                     # Convert RGB → BGR for OpenCV consistency
                     frame = frame[:, :, ::-1]  # RGB → BGR
 
-                    # mild correction instead of aggressive LAB
-                    frame = cv2.convertScaleAbs(frame, alpha=1.1, beta=8)
+                    # --- GoPro-style clean ---
+                    frame = cv2.convertScaleAbs(frame, alpha=1.15, beta=10)
 
-                    # slight warmth (subtle)
-                    frame[:, :, 2] = cv2.add(frame[:, :, 2], 8)  # boost red
-                    frame[:, :, 0] = cv2.subtract(frame[:, :, 0], 5)  # reduce blue
+                    # subtle warm shift (balanced)
+                    b, g, r = cv2.split(frame)
+
+                    r = cv2.add(r, 10)
+                    b = cv2.subtract(b, 8)
+
+                    frame = cv2.merge((b, g, r))
 
                     self.frame = frame
 
