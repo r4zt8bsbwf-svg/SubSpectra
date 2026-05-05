@@ -45,16 +45,16 @@ class PiCamera:
 
             config = picam2.create_video_configuration(
                 main={"size": (480, 360), "format": "RGB888"},
-                controls={"ScalerCrop": (0, 0, 4608, 2592)}
+                sensor={"output_size": (4608, 2592)}
             )
 
             picam2.configure(config)
             picam2.start()
             
             picam2.set_controls({
-                "AwbEnable": False,
-                "ColourGains": (1.8, 1.5),
-                "AfMode": 2
+                "AwbEnable": True,
+                "AfMode": 2,
+                "ScalerCrop": (0, 0, 4608, 2592)
             })
 
             prev_time = time.time()
@@ -67,15 +67,12 @@ class PiCamera:
                     # Convert RGB → BGR for OpenCV consistency
                     frame = frame[:, :, ::-1]  # RGB → BGR
 
-                    # color correction
-                    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
-                    l, a, b = cv2.split(frame)
+                    # mild correction instead of aggressive LAB
+                    frame = cv2.convertScaleAbs(frame, alpha=1.1, beta=8)
 
-                    a = cv2.add(a, 5)   # reduce green
-                    b = cv2.add(b, 5)   # warm slightly
-
-                    frame = cv2.merge((l, a, b))
-                    frame = cv2.cvtColor(frame, cv2.COLOR_LAB2BGR)
+                    # slight warmth (subtle)
+                    frame[:, :, 2] = cv2.add(frame[:, :, 2], 8)  # boost red
+                    frame[:, :, 0] = cv2.subtract(frame[:, :, 0], 5)  # reduce blue
 
                     self.frame = frame
 
