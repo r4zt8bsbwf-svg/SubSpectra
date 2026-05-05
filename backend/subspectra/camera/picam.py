@@ -53,7 +53,7 @@ class PiCamera:
             
             picam2.set_controls({
                 "AwbEnable": True,
-                "AwbMode": 1
+                "AwbMode": 0,
                 "AfMode": 2,
                 "ScalerCrop": (0, 0, 4608, 2592)
             })
@@ -68,16 +68,20 @@ class PiCamera:
                     # Convert RGB → BGR for OpenCV consistency
                     frame = frame[:, :, ::-1]  # RGB → BGR
 
-                    # --- GoPro-style clean ---
-                    frame = cv2.convertScaleAbs(frame, alpha=1.15, beta=10)
+                    # --- Color correction matrix (camera calibration style) ---
+                    M = np.array([
+                        [1.15, -0.05, -0.10],   # Red channel
+                        [-0.05, 1.10, -0.05],   # Green channel
+                        [-0.05, -0.10, 1.20]    # Blue channel
+                    ])
 
-                    # subtle warm shift (balanced)
-                    b, g, r = cv2.split(frame)
+                    frame = cv2.transform(frame, M)
 
-                    r = cv2.add(r, 10)
-                    b = cv2.subtract(b, 8)
+                    # clamp
+                    frame = np.clip(frame, 0, 255).astype(np.uint8)
 
-                    frame = cv2.merge((b, g, r))
+                    # contrast / brightness
+                    frame = cv2.convertScaleAbs(frame, alpha=1.1, beta=8)
 
                     self.frame = frame
 
