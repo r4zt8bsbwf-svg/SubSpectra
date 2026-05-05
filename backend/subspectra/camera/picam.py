@@ -52,8 +52,8 @@ class PiCamera:
             picam2.start()
             
             picam2.set_controls({
-                "AwbEnable": True,
-                "AwbMode": 0,
+                "AwbEnable": False,
+                "ColourGains": (2.2, 1.4),
                 "AfMode": 2,
                 "ScalerCrop": (0, 0, 4608, 2592)
             })
